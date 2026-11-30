@@ -133,7 +133,7 @@ Ctrl+K or the «Look» button: **Golden Wheel** (default), **Clockwork Gear**, *
 
 - **8 advancements** in their own tab: Adaptation Wheel, Wheel Above Your Head, First Turn, Won't Work Again (stage IV), Adaptation to Existence, The Wheel's Records (menu), Sword of Extermination, World Slash. Earlier progress is credited silently at login.
 - **`/adaptation`:** `on`, `off`, `status`, `reset`, `list [page]`, `info <adaptation>`, `why <adaptation>`, `enable|disable <adaptation>` for yourself; operators also get `learn <players> <0–4> <adaptation>`, `forget`, `on|off|reset <players>`, `status <player>`, `list <player>`. Tab completion asks the server.
-- **Configured** (2.2.3 tested) edits every setting in game; the look screen and the learning screen are reachable from it too.
+- Open **J → Settings** or **Mods → Adaptation Wheel → Config** for the built-in editor. The world owner and server operators can change world rules. Other players can view them and edit their own client settings. Configured remains optional.
 - **Languages:** English and Russian (about 2,400 strings each).
 
 ### Mod compatibility

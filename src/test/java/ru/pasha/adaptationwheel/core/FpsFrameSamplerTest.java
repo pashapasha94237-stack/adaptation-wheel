@@ -17,8 +17,8 @@ public final class FpsFrameSamplerTest {
         close(4,harness.state.qualifyingSeconds(),"Rendered frames have counted four measured seconds");
         harness.frames(30,1);
         check(harness.state.started(),"30 actual render frames per second start after five measured seconds");
-        harness.frames(30,20);
-        check(harness.state.level()==1,"Twenty real low-FPS seconds complete the first stage");
+        harness.frames(30,10);
+        check(harness.state.level()==1,"Ten real low-FPS seconds complete the first stage");
         close(0,harness.state.currentElapsedSeconds(),"No free work or timestamp rounding at stage completion");
     }
 

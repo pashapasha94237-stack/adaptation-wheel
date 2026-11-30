@@ -3,6 +3,7 @@ package ru.pasha.adaptationwheel.core;
 /** Client-side adaptation measured in eligible wall-clock seconds, independently of ticks and hits. */
 public final class FpsAdaptationState {
     public static final int STAGES = 4;
+    public static final StageDurations DURATIONS = StageDurations.seconds(10, 25, 40, 55, 140);
     public static final double REQUIRED_LOW_FPS_SECONDS = 5.0;
     public static final double MAX_SAMPLE_SECONDS = 2.0;
     private static final double EPSILON = 1.0e-9;
@@ -99,7 +100,7 @@ public final class FpsAdaptationState {
 
     /** Duration of the current, unfinished stage; zero after full completion. */
     public double currentDurationSeconds() {
-        return completed() ? 0 : 20.0 + 30.0 * level;
+        return completed() ? 0 : DURATIONS.ticks(level) / 20.0;
     }
 
     public double remainingSeconds() {
@@ -112,16 +113,18 @@ public final class FpsAdaptationState {
 
     /** Adaptation work only; the initial five-second qualification is excluded. */
     public double elapsedSeconds() {
-        return completedWorkSeconds() + stageElapsedSeconds;
+        return workThrough(level) + stageElapsedSeconds;
     }
 
     public double totalProgress() {
         return Math.min(1, elapsedSeconds() / totalDurationSeconds());
     }
 
-    public static double totalDurationSeconds() { return 260.0; }
+    public static double totalDurationSeconds() { return workThrough(STAGES); }
 
-    private double completedWorkSeconds() {
-        return 20.0 * level + 15.0 * level * (level - 1);
+    private static double workThrough(int completedStages) {
+        int ticks = 0;
+        for (int i = 0; i < completedStages; i++) ticks += DURATIONS.ticks(i);
+        return ticks / 20.0;
     }
 }

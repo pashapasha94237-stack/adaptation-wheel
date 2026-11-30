@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
@@ -54,6 +55,11 @@ public final class ConfigWatch {
             if(now!=null)synchronized(SNAPSHOTS){SNAPSHOTS.put(file,now);}
             SEEN.put(file,modified(config));PENDING.remove(file);OWN_UNTIL.put(file,System.nanoTime()+OWN_WRITE_WINDOW);
         }
+    }
+    /** The Forge registration for this exact spec, on the current side. */
+    public static ModConfig loaded(ForgeConfigSpec spec){
+        for(ModConfig config:ALL.values())if(config.getSpec()==spec)return config;
+        return null;
     }
     private static void handle(ModConfig config,boolean reloading){
         String file=config.getFileName();

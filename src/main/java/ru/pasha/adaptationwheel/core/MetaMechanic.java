@@ -19,11 +19,17 @@ public enum MetaMechanic {
     ENDERMAN("enderman_gaze"), CREEPER("creeper_grief"), PIGLIN("piglin_gold"), TRADE("villager_trade"), SURROUNDED("surrounded"),
     MURKY("murky_water"), LAVA_SIGHT("lava_sight"), UNSEEN("unseen_foes"), BATTERY("laptop_battery"),
     // 4.30: travel.
-    RIPTIDE("dry_riptide"), ENDER_EYE("shattered_eye");
+    RIPTIDE("dry_riptide"), ENDER_EYE("shattered_eye"),
+    VOID_FALL("void_fall"), KEEP_ITEMS("keep_items");
     public static final StageDurations TIMES=StageDurations.seconds(20,50,80,110,140);
     public static final StageProtections NO_DAMAGE=new StageProtections(0,0,0,0);
     public final String id,key;
     MetaMechanic(String id){this.id=id;this.key="environment:"+id;}
+    public static StageProtections protections(String key) {
+        MetaMechanic mechanic = fromKey(key);
+        if (mechanic == null) return AdaptationTimings.protections();
+        return mechanic == VOID_FALL ? StageProtections.DEFAULTS : NO_DAMAGE;
+    }
     public String nameKey(){return "meta.adaptationwheel."+id;}
     public String hintKey(){return nameKey()+".hint";}
     /** values() copies the array on every call; hot paths iterate this shared one instead. */

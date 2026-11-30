@@ -22,6 +22,37 @@ import java.util.*;
 @PrefixGameTestTemplate(false)
 public final class TimingConfigGameTests {
     @GameTest(template="empty",timeoutTicks=60)
+    public static void nativeWorldSettingsValidateAndApply(GameTestHelper h) {
+        var scope = WheelSettings.Scope.RULES;
+        var attack = scope.field(AdaptationConfig.SWORD_BASE_DAMAGE);
+        var overrides = scope.field(AdaptationConfig.SOURCE_OVERRIDES);
+        String initial = attack.current(), attackId = attack.id();
+        String changed = initial.equals("19.5") ? "13.5" : "19.5";
+        var edit = new WheelSettings.Change(initial, changed);
+        var spectator = new TestPlayer(h.getLevel());
+        check(h, ru.pasha.adaptationwheel.net.WorldSettingsNetwork.apply(spectator, scope, Map.of(attackId, edit))
+                == WheelSettings.Result.DENIED, "An ordinary player cannot edit shared rules");
+        check(h, ru.pasha.adaptationwheel.net.WorldSettingsNetwork.apply(spectator, WheelSettings.Scope.ONLINE, Map.of())
+                == WheelSettings.Result.DENIED, "Online advisor config never accepts a world settings request");
+        check(h, WheelSettings.apply(scope, Map.of(attackId, edit, overrides.id(),
+                new WheelSettings.Change(overrides.current(), "not an override"))) == WheelSettings.Result.INVALID,
+                "A malformed rule rejects the entire draft");
+        check(h, attack.current().equals(initial), "Rejected draft does not partially change the sword");
+        check(h, WheelSettings.apply(scope, Map.of(attackId, new WheelSettings.Change("1023.5", changed)))
+                == WheelSettings.Result.CONFLICT, "Outdated values cannot overwrite a newer edit");
+        try {
+            check(h, WheelSettings.apply(scope, Map.of(attackId, edit)) == WheelSettings.Result.SAVED,
+                    "A valid draft is accepted");
+            check(h, SwordSettings.current().baseDamage() == Double.parseDouble(changed), "Saved damage takes effect immediately");
+            check(h, serverConfig().getConfigData().get(AdaptationConfig.SWORD_BASE_DAMAGE.getPath())
+                    .equals(Double.parseDouble(changed)), "Existing Forge config receives the edit");
+        } finally {
+            WheelSettings.apply(scope, Map.of(attackId, new WheelSettings.Change(attack.current(), initial)));
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
     public static void bossTogglesPauseProgressAndIndependentlyGateExecution(GameTestHelper h) {
         var config=serverConfig();
         boolean oldExistence=AdaptationConfig.EXISTENCE_ENABLED.get(),oldKill=AdaptationConfig.ONE_HIT_KILL_ENABLED.get();

@@ -22,17 +22,20 @@ public final class ClientWheelState {
         private final long completedAt;
         private final float angleStart,angleTarget;
         private final float existenceAngle;
+        private final ClassicWheelMotion.Spin classicSpin;
         private final int queuedSteps;
         private final List<Completion> completions;
         private final Map<String,Long> hitFlashes;
         private State(boolean enabled,boolean equipped,boolean nightVision,List<WheelEntry> entries,long revision,long receivedAt,
                       long completedAt,float angleStart,float angleTarget,int queuedSteps,float existenceAngle,
-                      long serverTick,double serverClockOffset,List<Completion> completions,Map<String,Long> hitFlashes) {
+                      ClassicWheelMotion.Spin previousSpin,long serverTick,double serverClockOffset,
+                      List<Completion> completions,Map<String,Long> hitFlashes) {
             this.enabled=enabled;this.equipped=equipped;this.nightVision=nightVision;this.entries=List.copyOf(entries);this.revision=revision;
             this.receivedAt=receivedAt;this.completedAt=completedAt;this.angleStart=angleStart;this.angleTarget=angleTarget;this.queuedSteps=queuedSteps;
             this.existenceAngle=existenceAngle;this.completions=List.copyOf(completions);this.hitFlashes=Map.copyOf(hitFlashes);
             this.serverTick=serverTick;this.serverClockOffset=serverClockOffset;
             this.workAt=serverTick+serverClockOffset;
+            this.classicSpin=previousSpin.changed(existenceAdapting(),receivedAt / 20.0);
         }
         public boolean enabled() { return enabled; }
         public boolean equipped() { return equipped; }
@@ -80,6 +83,11 @@ public final class ClientWheelState {
             float eased=1-(1-t)*(1-t)*(1-t);
             return angleStart+(done+eased)*(Mth.PI/4)+spin;
         }
+        ClassicWheelMotion.Pose classicPose(float partialTick) {
+            double tick=clientTicks+(double)partialTick;
+            return ClassicWheelMotion.stages(angleStart,angleTarget,queuedSteps,(tick-completedAt)/20)
+                    .plus(classicSpin.sample(tick/20));
+        }
     }
     public static void accept(int id,boolean enabled,boolean equipped,boolean nightVision,List<WheelEntry> entries,long revision) {
         accept(id,enabled,equipped,nightVision,entries,revision,clientTicks);
@@ -109,7 +117,9 @@ public final class ClientWheelState {
             }
         }
         float existenceAngle=old==null ? 0 : old.existenceTurn(0)%Mth.TWO_PI;
-        PLAYERS.put(id,new State(enabled,equipped,nightVision,entries,revision,clientTicks,completedAt,start,target,queued,existenceAngle,serverTick,offset,completions(old,entries),hitFlashes(old,entries)));
+        ClassicWheelMotion.Spin previousSpin=old==null ? ClassicWheelMotion.Spin.IDLE : old.classicSpin;
+        PLAYERS.put(id,new State(enabled,equipped,nightVision,entries,revision,clientTicks,completedAt,start,target,queued,
+                existenceAngle,previousSpin,serverTick,offset,completions(old,entries),hitFlashes(old,entries)));
     }
     /** A stage reached: the adaptation, the stage it reached and the client tick of the packet that said so. */
     public record Completion(String key,int stage,long at) {

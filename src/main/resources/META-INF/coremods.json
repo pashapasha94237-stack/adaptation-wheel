@@ -18,5 +18,6 @@
   "adaptationwheel_movement_adaptations": "coremods/movement_adaptations.js",
   "adaptationwheel_item_adaptations": "coremods/item_adaptations.js",
   "adaptationwheel_view_adaptations": "coremods/view_adaptations.js",
-  "adaptationwheel_travel_adaptations": "coremods/travel_adaptations.js"
+  "adaptationwheel_travel_adaptations": "coremods/travel_adaptations.js",
+  "adaptationwheel_death_adaptations": "coremods/death_adaptations.js"
 }

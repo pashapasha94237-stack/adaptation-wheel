@@ -149,6 +149,10 @@ public final class AdaptationAnalysis {
         if(!(current.reason().equals("name.hint")||current.reason().equals("fallback.profile")||incompleteDelivery||plainEffect))return current;
         return new Decision(match.profile(),schedule(match.profile(),current.memory()),match.confidence(),"learned.pattern",current.observations(),current.memory(),true);
     }
+    static Decision reconsider(Decision previous, AdaptationProfile profile, int confidence, String reason) {
+        return new Decision(profile,schedule(profile,previous.memory()),confidence,reason,previous.observations(),
+                previous.memory(),previous.eligible());
+    }
     private static StageDurations schedule(AdaptationProfile profile,Memory memory){
         double risk=Math.min(1,memory.meanRisk()*.7+memory.peakRisk()*.3);
         int first=(int)Math.round(profile.baseSeconds*(.75+1.5*risk));
@@ -160,12 +164,22 @@ public final class AdaptationAnalysis {
         counted.merge(profile,1,(a,b)->a<Integer.MAX_VALUE?a+b:a);
         return counted;
     }
-    /** A creature's row shows what it mostly does, not whatever landed last. Ties stay put: enum order, never the latest hit. */
-    private static Classification mainAttack(Classification hit,Map<AdaptationProfile,Integer> votes){
-        long total=0;int best=0;AdaptationProfile lead=hit.profile();
-        for(var row:votes.entrySet()){total+=row.getValue();if(row.getValue()>best){best=row.getValue();lead=row.getKey();}}
-        if(lead==hit.profile())return hit;
-        return new Classification(lead,(int)Math.max(50,Math.min(90,best*100L/total)),"species.main");
+    /** Mixed attack histories describe a species by hit frequency. EnumMap order breaks ties consistently. */
+    private static Classification mainAttack(Classification hit, Map<AdaptationProfile,Integer> votes) {
+        if (votes.isEmpty() || (votes.size() == 1 && votes.containsKey(hit.profile()))) return hit;
+        long total = 0;
+        int best = 0;
+        AdaptationProfile lead = hit.profile();
+        for (var row : votes.entrySet()) {
+            int count = row.getValue();
+            total += count;
+            if (count > best) {
+                best = count;
+                lead = row.getKey();
+            }
+        }
+        int confidence = (int) Math.min(90, best * 100L / total);
+        return new Classification(lead, confidence, "species.main");
     }
     private static Classification classify(Observation observation,long currentMask,long mask) {
         Classification currentRegistry=semantic(currentMask,Tier.REGISTRY);

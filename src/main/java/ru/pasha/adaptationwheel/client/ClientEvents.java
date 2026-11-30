@@ -23,6 +23,11 @@ public final class ClientEvents {
             GLFW.GLFW_KEY_J, "key.categories.adaptationwheel");
     private ClientEvents() {
     }
+    public static void registerConfigScreen() {
+        net.minecraftforge.fml.ModLoadingContext.get().registerExtensionPoint(
+                net.minecraftforge.client.ConfigScreenHandler.ConfigScreenFactory.class,
+                () -> new net.minecraftforge.client.ConfigScreenHandler.ConfigScreenFactory(WheelSettingsScreen::new));
+    }
     @SubscribeEvent(priority=net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
     public static void clientSetup(net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent e){
         ru.pasha.adaptationwheel.StackLimits.client=player->player==Minecraft.getInstance().player&&MetaClient.full(ru.pasha.adaptationwheel.core.MetaMechanic.POCKET);

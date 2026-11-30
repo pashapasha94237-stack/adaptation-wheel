@@ -43,7 +43,10 @@ public final class AdaptationWheel {
         net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.CLIENT,MetaConfig.CLIENT,"adaptationwheel-utility-client.toml");
         net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.CLIENT,WheelSkinConfig.SPEC,"adaptationwheel-appearance-client.toml");
         if(NeuralConfig.ONLINE)net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.COMMON,NeuralConfig.SPEC,"adaptationwheel-neural-common.toml");
+        net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> ru.pasha.adaptationwheel.client.ClientEvents.registerConfigScreen());
         modBus.addListener(AdaptationConfig::changed);
+        if (NeuralConfig.ONLINE) modBus.addListener(NeuralConfig::changed);
         modBus.addListener(ConfigWatch::changed);
         ru.pasha.adaptationwheel.server.LogWatch.install();
         SOUNDS.register(modBus);
@@ -66,6 +69,7 @@ public final class AdaptationWheel {
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.WorldSlash.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.FirstAidCompatibility.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.MetaServer.class);
+        MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.DeathAdaptations.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.VoidTextAdaptation.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.OutsideServer.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.CombatObserver.class);

@@ -18,9 +18,11 @@ import ru.pasha.adaptationwheel.core.MetaMechanic;
 import ru.pasha.adaptationwheel.core.StageProtections;
 import ru.pasha.adaptationwheel.net.AnalysisInfo;
 import ru.pasha.adaptationwheel.net.CatalogueEntry;
+import ru.pasha.adaptationwheel.net.GuardHit;
 import ru.pasha.adaptationwheel.net.MetaNetwork;
 import ru.pasha.adaptationwheel.net.WheelEntry;
 import ru.pasha.adaptationwheel.net.WheelNetwork;
+import ru.pasha.adaptationwheel.server.DamageCategories;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -92,9 +94,9 @@ public final class AdaptationScreen extends Screen {
             if (I18n.exists(catalogue.translationKey())) return Component.translatable(catalogue.translationKey()).getString();
             return catalogue.fallbackName().isBlank() ? catalogue.key() : catalogue.fallbackName();
         }
-        /** Damage and effect entries earn protection; meta and FPS adaptations unlock abilities instead. */
-        boolean protects() { return learned == null ? !key().startsWith("environment:") && !key().equals(FpsAdaptation.KEY)
-                : learned.protections().fourth() > 0 && MetaMechanic.fromKey(key()) == null && !key().equals(FpsAdaptation.KEY); }
+        /** Damage, effects and the void earn protection. */
+        boolean protects() { return learned == null ? key().equals(MetaMechanic.VOID_FALL.key) || !key().startsWith("environment:") && !key().equals(FpsAdaptation.KEY)
+                : learned.protections().fourth() > 0 && !key().equals(FpsAdaptation.KEY); }
         String categoryName() { return Component.translatable(key().equals(FpsAdaptation.KEY) ? "adaptationwheel.fps.category" : profile().translationKey()).getString(); }
         /** How a stage is sped up and started: a hit, an effect applied again, or a mechanic met again. */
         String trigger() { return key().startsWith("effect:") ? "_effect" : MetaMechanic.fromKey(key()) != null ? "_meta" : ""; }
@@ -160,7 +162,7 @@ public final class AdaptationScreen extends Screen {
     private static WheelJournal.Seen seen(WheelEntry entry) {
         int[] percents = new int[6];
         for (int stage = 1; stage < percents.length; stage++) percents[stage] = entry.protections().percent(Math.min(stage, 5));
-        boolean protects = entry.protections().fourth() > 0 && MetaMechanic.fromKey(entry.key()) == null && !entry.key().equals(FpsAdaptation.KEY);
+        boolean protects = entry.protections().fourth() > 0 && !entry.key().equals(FpsAdaptation.KEY);
         return new WheelJournal.Seen(entry.key(), entry.translationKey(), entry.profile(), entry.stage(), entry.totalStages(), percents, protects);
     }
 
@@ -169,6 +171,11 @@ public final class AdaptationScreen extends Screen {
         journalState = null;
         journalFps = null;
     }
+
+    /** Called by the packet handler on the client thread. */
+    public static void guardHit(GuardHit hit) { JOURNAL.guardHit(hit); }
+
+    public static List<GuardHit> recentGuardHits() { return JOURNAL.recentHits(); }
 
     private ClientWheelState.State state() {
         Minecraft mc = Minecraft.getInstance();
@@ -280,9 +287,11 @@ public final class AdaptationScreen extends Screen {
         look = addRenderableWidget(new Flat(layout.right - 86 - 4 - 60, layout.statusY - 1, 60, 12,
                 Component.translatable("skin.adaptationwheel.open"), button -> minecraft.setScreen(new WheelSkinScreen(this, null))));
         look.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("skin.adaptationwheel.open.hint")));
+        addRenderableWidget(new Flat(look.getX() - 82, layout.statusY - 1, 78, 12,
+                Component.translatable("gui.adaptationwheel.options.open"), button -> minecraft.setScreen(new WheelSettingsScreen(this))));
         detail =layout.split ? new DetailView(this::addRenderableWidget, layout.detailLeft, layout.detailTop,
                 layout.detailRight, layout.detailBottom, selectedKey, null) : null;
-        summaryView = layout.split ? new SummaryView(layout.detailLeft, layout.detailTop, layout.detailRight, layout.detailBottom, layout.compact, true) : null;
+        summaryView = layout.split ? new SummaryView(this::addRenderableWidget, layout.detailLeft, layout.detailTop, layout.detailRight, layout.detailBottom, layout.compact, true) : null;
         filteredSource = null;
         tick();
         reveal(selectedIndex());
@@ -310,6 +319,7 @@ public final class AdaptationScreen extends Screen {
                 : Component.translatable(category.translationKey()).getString();
         categoryButton.setMessage(Component.literal(fit(font, label, categoryButton.getWidth() - 16) + " ▾"));
         if (detail != null) detail.tick();
+        if (summaryView != null) summaryView.updateTabs();
     }
 
     private int selectedIndex() {
@@ -321,6 +331,7 @@ public final class AdaptationScreen extends Screen {
     private void select(String key, boolean reveal) {
         selectedKey = key;
         if (detail != null) detail.show(key);
+        if (summaryView != null) summaryView.updateTabs();
         if (reveal) reveal(selectedIndex());
     }
 
@@ -621,7 +632,7 @@ public final class AdaptationScreen extends Screen {
 
     /** One line at the bottom: what a click does where the mouse is, or the keys in frames, the most useful first. */
     private void renderStatus(GuiGraphics g, int mouseX, int mouseY) {
-        int row = rowAt(mouseX, mouseY), x = layout.left + 10, room = look.getX() - 10 - x;
+        int row = rowAt(mouseX, mouseY), x = layout.left + 10, room = look.getX() - 92 - x;
         if (row >= 0 && visibleEntries.get(row).learned() != null && mouseX >= switchEdge()) {
             g.drawString(font, fit(font, Component.translatable("gui.adaptationwheel.status.toggle").getString(), room), x, layout.statusY, MUTED, false);
             return;
@@ -916,6 +927,7 @@ public final class AdaptationScreen extends Screen {
         }
         setFocused(null);
         if (summarySelected() && summaryView != null) {
+            if (button == 0 && summaryView.openHit(mouseX, mouseY, null)) return true;
             int group = summaryView.counterAt(mouseX, mouseY);
             if (group >= 0) { filterGroup(group); return true; }
         } else if (detail != null && detail.click(mouseX, mouseY)) return true;
@@ -936,6 +948,7 @@ public final class AdaptationScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
         if (picking || fixing()) return true;
+        if (summarySelected() && summaryView != null && summaryView.scrollHits(mouseX, mouseY, delta)) return true;
         if (detail != null && detail.contains(mouseX, mouseY)) return summarySelected() || detail.mouseScrolled(delta);
         scroll = Mth.clamp(scroll - (int) (delta * layout.row * 2), 0, maxScroll);
         return true;
@@ -1621,10 +1634,13 @@ public final class AdaptationScreen extends Screen {
     /** The details on their own screen, for windows too narrow to show them beside the list. */
     private final class DetailScreen extends Screen {
         private final String key;
+        private final SummaryScreen fromJournal;
         private DetailView view;
-        private DetailScreen(String key) {
+        private DetailScreen(String key) { this(key, null); }
+        private DetailScreen(String key, SummaryScreen fromJournal) {
             super(Component.translatable("gui.adaptationwheel.details"));
             this.key = key;
+            this.fromJournal = fromJournal;
             selectedKey = key;
         }
         @Override protected void init() {
@@ -1667,7 +1683,7 @@ public final class AdaptationScreen extends Screen {
             }
             return true;
         }
-        @Override public void onClose() { minecraft.setScreen(AdaptationScreen.this); }
+        @Override public void onClose() { minecraft.setScreen(fromJournal == null ? AdaptationScreen.this : fromJournal); }
         @Override public boolean isPauseScreen() { return false; }
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double delta) { return view.picking() || view.mouseScrolled(delta); }
     }
@@ -1688,20 +1704,164 @@ public final class AdaptationScreen extends Screen {
      * menu, or dense on its own screen in a narrow one ({@link SummaryScreen}); the mock's numbers in both.
      */
     private final class SummaryView {
+        private static final String HITS = "gui.adaptationwheel.guard.";
         private final int x0, y0, x1, y1;
         private final boolean dense, title;
         private final WheelSummary.Layout at;
+        private final Flat overview;
+        private final Tab hits;
+        private final java.text.NumberFormat heartsFormat;
+        private boolean showHits;
+        private int hitScroll;
+        private List<GuardHit> drawnHits = List.of();
+        private int drawnScroll;
         /** The counters' boxes of the last frame: x, y, width, height and the group each leaves in the list. */
         private final List<int[]> counters = new ArrayList<>();
 
-        private SummaryView(int x0, int y0, int x1, int y1, boolean dense, boolean title) {
+        private SummaryView(Consumer<AbstractWidget> add, int x0, int y0, int x1, int y1, boolean dense, boolean title) {
             this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1; this.dense = dense; this.title = title;
             at = WheelSummary.Layout.of(x1 - x0, dense);
+            heartsFormat = java.text.NumberFormat.getNumberInstance(Locale.forLanguageTag(minecraft.getLanguageManager().getSelected().replace('_', '-')));
+            heartsFormat.setMaximumFractionDigits(2);
+            int y = y0 + (title ? 21 : 0);
+            overview = new Flat(x0, y, 65, 15, Component.translatable(HITS + "overview"), b -> chooseHits(false));
+            hits = new Tab(x0 + 69, y, 118, 15, Component.translatable(HITS + "title"), b -> chooseHits(true));
+            add.accept(overview);
+            add.accept(hits);
+            updateTabs();
+        }
+
+        private void chooseHits(boolean show) {
+            showHits = show;
+            drawnHits = List.of();
+            counters.clear();
+            updateTabs();
+        }
+
+        void updateTabs() {
+            overview.visible = hits.visible = !title || summarySelected();
+            overview.selected = !showHits;
+            hits.selected = showHits;
+            hits.count(JOURNAL.recentHits().size());
         }
 
         int counterAt(double x, double y) {
             for (int[] box : counters) if (x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3]) return box[4];
             return -1;
+        }
+
+        private int hitsTop() { return hits.getY() + 18; }
+        private int hitPitch() { return dense ? 34 : 39; }
+
+        private int maxHitScroll(List<GuardHit> reports) {
+            return Math.max(0, reports.size() * hitPitch() - (y1 - hitsTop()));
+        }
+
+        private boolean insideHits(double x, double y) {
+            return showHits && x >= x0 && x < x1 && y >= hitsTop() && y < y1;
+        }
+
+        boolean scrollHits(double x, double y, double delta) {
+            if (!insideHits(x, y)) return false;
+            hitScroll = Mth.clamp(hitScroll - (int) (delta * hitPitch()), 0, maxHitScroll(JOURNAL.recentHits()));
+            return true;
+        }
+
+        private String link(GuardHit hit) {
+            Map<String, VisibleEntry> entries = allEntries();
+            return WheelJournal.learnedTarget(hit, key -> {
+                VisibleEntry entry = entries.get(key);
+                return entry != null && entry.learned() != null;
+            });
+        }
+
+        boolean openHit(double x, double y, SummaryScreen parent) {
+            if (!insideHits(x, y) || x >= x1 - 5) return false;
+            int index = ((int) y - hitsTop() + drawnScroll) / hitPitch();
+            if (index >= drawnHits.size()) return false;
+            String key = link(drawnHits.get(index));
+            if (key.isEmpty()) return false;
+            if (parent != null) minecraft.setScreen(new DetailScreen(key, parent));
+            else {
+                refreshEntries();
+                if (rowOf(key) < 0) {
+                    category = null;
+                    groupFilter = -1;
+                    search.setValue("");
+                    refreshEntries();
+                }
+                openRow(rowOf(key));
+            }
+            return true;
+        }
+
+        private String hitName(String key) {
+            if (key.isBlank()) return Component.translatable(HITS + "unknown_source").getString();
+            VisibleEntry entry = allEntries().get(key);
+            return entry == null ? DamageCategories.displayName(key).getString() : entry.name();
+        }
+
+        private List<Component> hitLines(GuardHit hit) {
+            boolean multiple = hit.contacts() > 1;
+            String mob = "mob:" + hit.attackerType();
+            boolean mixedSource = multiple && (hit.sourceKey().isBlank() || hit.sourceKey().equals("damage:adaptationwheel:mixed"));
+            String name = mixedSource ? "" : hitName(hit.sourceKey());
+            if (!hit.attackerType().isBlank() && !mob.equals(hit.sourceKey()))
+                name = name.isEmpty() ? hitName(mob) : Component.translatable(HITS + "source_mob", name, hitName(mob)).getString();
+            Component source = multiple ? Component.translatable(HITS + "multiple", hit.contacts()).append(name.isEmpty() ? "" : " · " + name)
+                    : Component.literal(name);
+            Component protection = WheelJournal.hasReduction(hit)
+                    ? Component.translatable(HITS + (multiple ? "common_protection" : "protection"), hitName(hit.protectionKey()), hit.stage(), hit.percent())
+                    : Component.translatable(HITS + (multiple ? "unattributed" : "no_reduction"));
+            Component loss;
+            if (hit.healthLoss() < 0) loss = Component.translatable(HITS + "unknown_loss");
+            else {
+                double hearts = hit.healthLoss() / 2.0;
+                String amount = hearts > 0 && hearts < 0.01 ? "<" + heartsFormat.format(0.01) : heartsFormat.format(hearts);
+                loss = Component.translatable(HITS + (multiple ? "total_loss" : "loss"), amount);
+            }
+            if (WheelJournal.fullBlock(hit)) loss = Component.translatable(HITS + "full_block", loss);
+            return List.of(source, protection, loss);
+        }
+
+        private void renderHits(GuiGraphics g, int mouseX, int mouseY, int top) {
+            drawnHits = JOURNAL.recentHits();
+            int max = maxHitScroll(drawnHits);
+            drawnScroll = hitScroll = Mth.clamp(hitScroll, 0, max);
+            if (drawnHits.isEmpty()) {
+                g.drawWordWrap(font, Component.translatable(HITS + "empty"), x0 + 5, top + 5, x1 - x0 - 10, MUTED);
+                return;
+            }
+            int pitch = hitPitch(), right = x1 - 5, room = right - x0 - 19;
+            List<FormattedCharSequence> tip = new ArrayList<>();
+            g.enableScissor(x0, top, x1, y1);
+            for (int i = drawnScroll / pitch; i < drawnHits.size(); i++) {
+                int y = top + i * pitch - drawnScroll;
+                if (y >= y1) break;
+                GuardHit hit = drawnHits.get(i);
+                String target = link(hit);
+                boolean hot = insideHits(mouseX, mouseY) && mouseX < right && mouseY >= y && mouseY < y + pitch;
+                g.fill(x0, y, right, y + pitch - 1, hot && !target.isEmpty() ? CARD_HOVER : CARD);
+                List<Component> lines = hitLines(hit);
+                for (int row = 0; row < lines.size(); row++) {
+                    Component line = lines.get(row);
+                    int color = row == 0 ? TEXT : row == 2 && WheelJournal.fullBlock(hit) ? GOOD : MUTED;
+                    g.drawString(font, fit(font, line.getString(), room), x0 + 5, y + (pitch - 30) / 2 + 1 + row * 10, color, false);
+                    if (hot && font.width(line) > room) tip.addAll(font.split(line, Math.max(80, Math.min(width - 24, 320))));
+                }
+                if (!target.isEmpty()) {
+                    g.drawString(font, "›", right - 10, y + (pitch - 8) / 2, GOLD, false);
+                    if (hot) tip.addAll(font.split(Component.translatable(HITS + "open", hitName(target)), Math.max(80, Math.min(width - 24, 320))));
+                }
+            }
+            g.disableScissor();
+            if (max > 0) {
+                int visible = y1 - top, thumb = Math.max(8, visible * visible / (visible + max));
+                int y = top + (visible - thumb) * drawnScroll / max;
+                g.fill(x1 - 3, top, x1, y1, TRACK);
+                g.fill(x1 - 3, y, x1, y + thumb, GOLD);
+            }
+            if (!tip.isEmpty()) g.renderTooltip(font, tip, mouseX, mouseY);
         }
 
         private int section(GuiGraphics g, Component text, int left, int right, int y) {
@@ -1723,6 +1883,11 @@ public final class AdaptationScreen extends Screen {
                 int w = Math.min(room, width(font, session));
                 parts(g, font, session, x1 - w, y0 + 4, room);
                 top = y0 + 21;
+            }
+            top += 18;
+            if (showHits) {
+                renderHits(g, mouseX, mouseY, top);
+                return;
             }
             int[] counts = WheelSummary.counts(items);
             int card = at.card(), wheelX = x0 + at.wheelX();
@@ -1976,8 +2141,15 @@ public final class AdaptationScreen extends Screen {
         @Override protected void init() {
             frame = new MenuLayout(width, height);
             addRenderableWidget(new IconButton(frame.closeX, frame.closeY, IconButton.CLOSE, Component.translatable("gui.adaptationwheel.close"), button -> minecraft.setScreen(null)));
-            view = new SummaryView(frame.left + 10, frame.top + (frame.compact ? 22 : 30), frame.right - 10, frame.statusY - 4, frame.compact, false);
+            SummaryView previous = view;
+            view = new SummaryView(this::addRenderableWidget, frame.left + 10, frame.top + (frame.compact ? 22 : 30), frame.right - 10, frame.statusY - 4, frame.compact, false);
+            if (previous != null) {
+                view.chooseHits(previous.showHits);
+                view.hitScroll = previous.hitScroll;
+            }
         }
+
+        @Override public void tick() { view.updateTabs(); }
 
         @Override public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             renderBackground(g);
@@ -2001,12 +2173,17 @@ public final class AdaptationScreen extends Screen {
 
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             if (super.mouseClicked(mouseX, mouseY, button)) return true;
+            if (button == 0 && view.openHit(mouseX, mouseY, this)) return true;
             int group = view.counterAt(mouseX, mouseY);
             if (group < 0) return false;
             // A counter leaves its group in the list and shows the list.
             filterGroup(group);
             onClose();
             return true;
+        }
+
+        @Override public boolean mouseScrolled(double x, double y, double delta) {
+            return view.scrollHits(x, y, delta) || super.mouseScrolled(x, y, delta);
         }
 
         @Override public boolean keyPressed(int key, int scanCode, int modifiers) {

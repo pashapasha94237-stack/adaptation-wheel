@@ -56,6 +56,7 @@ public final class AdaptationCommands {
                     .then(Commands.argument("page",IntegerArgumentType.integer(1)).executes(c -> list(c.getSource(),EntityArgument.getPlayer(c,"player"),IntegerArgumentType.getInteger(c,"page"))))))
             .then(Commands.literal("info").then(adaptation().executes(c -> info(c.getSource(),text(c)))))
             .then(Commands.literal("why").then(adaptation().executes(c -> why(c.getSource(),text(c)))))
+            .then(Commands.literal("analyzer").executes(c -> analyzer(c.getSource())))
             .then(Commands.literal("enable").then(adaptation().executes(c -> switchOne(c.getSource(),text(c),true))))
             .then(Commands.literal("disable").then(adaptation().executes(c -> switchOne(c.getSource(),text(c),false))))
             .then(Commands.literal("learn").requires(source -> source.hasPermission(OPERATOR))
@@ -202,6 +203,18 @@ public final class AdaptationCommands {
         if (about!=null) source.sendSuccess(() -> about.withStyle(ChatFormatting.GRAY),false);
         return 1;
     }
+    private static int analyzer(CommandSourceStack source) {
+        var stats = DeepAttackReview.diagnostics();
+        var model = stats.model();
+        source.sendSuccess(() -> Component.translatable("command.adaptationwheel.analyzer.cpu", stats.cpuJobs(),
+                stats.cpuWaiting(), stats.cpuSlots(), stats.cpuExpired()), false);
+        source.sendSuccess(() -> Component.translatable("command.adaptationwheel.analyzer.gpu", model.requests(),
+                model.cacheHits(), model.joined(), model.waiting(), model.active() ? 1 : 0, model.errors(), model.skipped()), false);
+        source.sendSuccess(() -> Component.translatable("command.adaptationwheel.analyzer.local." + DeepAttackReview.modelStatus(),
+                DeepAttackReview.modelName()), false);
+        return 1;
+    }
+
     /** Why the analyzer decided what it did: the category, the reason, the facts behind it and how dangerous the source looks. */
     private static int why(CommandSourceStack source,String text) throws CommandSyntaxException {
         ServerPlayer player=source.getPlayerOrException();

@@ -214,7 +214,8 @@ public final class VoidWorld {
             VertexConsumer out = buffers.getBuffer(CutRibbon.type());
             // everything is relative to the eye: floats far from the world's origin would shake
             for (Player player : wearers)
-                stars(out, m, left, up, player, centre(player.getPosition(partial), player).subtract(eye), now);
+                stars(out, m, left, up, player, centre(player.getPosition(partial), player).subtract(eye),
+                        GuardPulseVisual.starSeconds(player, partial));
             buffers.endBatch(CutRibbon.type());
         }
         if (stream) {

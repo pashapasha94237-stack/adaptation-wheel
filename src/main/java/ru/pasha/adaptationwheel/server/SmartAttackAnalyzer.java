@@ -17,7 +17,6 @@ import static ru.pasha.adaptationwheel.core.AdaptationAnalysis.Evidence.*;
 
 /** Server-authoritative local inference from native facts; no network/model services. */
 public final class SmartAttackAnalyzer {
-    private static final AdaptationProfile[] PROFILES=AdaptationProfile.values();
     private static final Map<ServerPlayer,Map<String,AdaptationAnalysis.Memory>> MEMORIES=new WeakHashMap<>();
     private static final Map<ServerPlayer,LearnedPatterns> PATTERNS=new WeakHashMap<>();
     private static final Map<UUID,Map<String,DamagePace>> PACE=new HashMap<>();
@@ -51,13 +50,14 @@ public final class SmartAttackAnalyzer {
         if(!AdaptationTimings.analysisEnabled()||!AdaptationEvents.active(player)||!AdaptationEvents.state(player).categoryEnabled(key))return;
         var evidence=EnumSet.noneOf(AdaptationAnalysis.Evidence.class);
         double consequenceRisk=0;
-        boolean explicit=false;
+        AdaptationProfile explicit=null;
         if(source!=null){
             if(DamageCategories.excluded(source.typeHolder()))return;
             evidence.add(SOURCE_CHECKED);
             // An explicit datapack profile is the strongest available evidence.
-            for(AdaptationProfile profile:PROFILES)if(source.typeHolder().is(DamageCategories.profileTag(profile))){addRegistry(evidence,profile);explicit=true;break;}
-            if(!explicit){
+            explicit=DamageCategories.tableProfile(source.typeHolder());
+            if(explicit!=null)addRegistry(evidence,explicit);
+            else{
                 if(source.is(DamageTypeTags.IS_LIGHTNING))evidence.add(REGISTRY_ELECTRIC);
                 if(source.is(DamageTypeTags.IS_EXPLOSION))evidence.add(REGISTRY_EXPLOSION);
                 if(source.is(DamageTypeTags.IS_FIRE))evidence.add(REGISTRY_FIRE);
@@ -70,10 +70,15 @@ public final class SmartAttackAnalyzer {
                 if(evidence.stream().noneMatch(SmartAttackAnalyzer::registry))
                     for(AdaptationProfile tagged:DamageCategories.tagProfiles(source.typeHolder()))addTag(evidence,tagged);
             }
-            if(source.is(DamageTypeTags.IS_PROJECTILE))evidence.add(PROJECTILE);
-            if(source.getDirectEntity() instanceof Projectile)evidence.add(PROJECTILE);
+            if(source.is(DamageTypeTags.IS_PROJECTILE)||source.getDirectEntity() instanceof Projectile)evidence.add(PROJECTILE);
             if(source.is(DamageTypes.MOB_ATTACK)||source.is(DamageTypes.MOB_ATTACK_NO_AGGRO)||source.is(DamageTypes.PLAYER_ATTACK))evidence.add(PHYSICAL);
             if(bodyBlow(player,key,source))evidence.add(PHYSICAL);
+        }
+        // The caller supplies the catalogue profile on a species row. Vote using this attack.
+        boolean speciesProjectile=source!=null && key.startsWith("mob:") && evidence.contains(PROJECTILE);
+        if(speciesProjectile){
+            var attack=ModAttackCompatibility.exposure(player,source);
+            fallback=attack!=null?attack.profile():DamageCategories.profile(source);
         }
         if(key.startsWith("effect:")){
             ResourceLocation id=ResourceLocation.tryParse(key.substring(7));
@@ -83,17 +88,17 @@ public final class SmartAttackAnalyzer {
                 evidence.add(HARMFUL_EFFECT);
                 MobEffectInstance present=player.getEffect(effect);
                 if(present!=null)consequenceRisk=EffectThreat.estimate(DamageCategories.effectProfile(effect),present.getAmplifier(),present.getDuration(),present.isInfiniteDuration());
-                if(!explicit){
+                if(explicit==null){
                     if(effect==MobEffects.POISON)evidence.add(REGISTRY_POISON);
                     if(effect==MobEffects.WITHER||effect==MobEffects.HARM)evidence.add(REGISTRY_MAGIC);
-                    if(effect==MobEffects.HUNGER)evidence.add(REGISTRY_HUNGER);
+                    if(effect==MobEffects.HUNGER)addConditionIdentity(player,key,source,AdaptationProfile.HUNGER,evidence);
                     if(effect==MobEffects.BLINDNESS||effect==MobEffects.DARKNESS)evidence.add(REGISTRY_DARKNESS);
                 }
             }
         }
         AdaptationProfile exactEffect=ExtraEffects.knownProfile(key);
         if(exactEffect!=null){fallback=exactEffect;addNative(evidence,exactEffect);}
-        if(key.equals(AdaptationProfile.COLD_KEY))evidence.add(REGISTRY_COLD);
+        if(explicit==null && key.equals(AdaptationProfile.COLD_KEY))addConditionIdentity(player,key,source,AdaptationProfile.COLD,evidence);
         if(key.equals(AdaptationProfile.DARK_KEY))evidence.add(REGISTRY_DARKNESS);
         if(key.startsWith("condition:")&&(key.contains("capture/")||key.contains("constriction")||key.contains("_hold")||key.contains("disarm")||key.contains("charm")))evidence.add(CONTROL);
         if(key.contains(":health_write/"))evidence.add(DIRECT_HEALTH);
@@ -117,14 +122,16 @@ public final class SmartAttackAnalyzer {
         // Abilities are told apart by their own row; a creature's row only repeats what its abilities taught.
         var example=new LearnedPatterns.Example(key.startsWith("attack:")?key:ability,identity.owner(),identity.direct(),identity.effects(),identity.phase(),decision.profile());
         if(LearnedPatterns.trusted(decision.reason(),decision.confidence())){if(LearningController.mode(player).learns()&&!key.startsWith("mob:"))patterns(player).remember(example);}
-        else decision=AdaptationAnalysis.learned(decision,patterns(player).infer(example));
+        // A guess from another ability must not overwrite the species vote after it was counted.
+        else if(!speciesProjectile)decision=AdaptationAnalysis.learned(decision,patterns(player).infer(example));
         var context=new ResearchMemory.Context(key,identity.owner(),identity.direct(),identity.effects(),identity.phase(),identity.range());
         var proposal=LearningController.observe(player,context,decision,raw,actual,ability);
-        if(proposal!=null){
+        if(proposal!=null && !speciesProjectile){
             var refined=AdaptationAnalysis.learned(decision,new LearnedPatterns.Match(proposal.profile(),proposal.confidence(),proposal.support()));
             if(refined!=decision)decision=new AdaptationAnalysis.Decision(refined.profile(),refined.durations(),refined.confidence(),proposal.reason(),refined.observations(),refined.memory(),refined.eligible());
         }
-        decision=NeuralAdvisor.consider(player,key,decision);
+        var review=source!=null&&raw>0?DeepAttackReview.consider(player,key,source,identity,decision):null;
+        decision=review==null?NeuralAdvisor.consider(player,key,decision):review;
         if(previous!=null)CombatObserver.knowledge(player).revised(key,previous.profile(),decision.profile());
         data.put(key,decision.memory());
         AdaptationEvents.state(player).applyAnalysis(key,decision);
@@ -135,6 +142,17 @@ public final class SmartAttackAnalyzer {
         if(DamageCategories.profile(source)!=AdaptationProfile.ENVIRONMENT)return false;
         var known=source.typeHolder().unwrapKey().map(k->LearningController.memory(player).fact(DamageCategories.canonicalKey("damage:"+k.location()))).orElse(null);
         return (known==null||!known.source().startsWith("seed:"))&&direct.distanceTo(player)<=4+direct.getBbWidth();
+    }
+    /** Freeze and starvation share their keys with observations that carry no damage source. */
+    private static void addConditionIdentity(ServerPlayer player,String key,DamageSource source,AdaptationProfile vanilla,Set<AdaptationAnalysis.Evidence> evidence){
+        if(source==null){
+            var previous=memory(player,key);
+            if(previous!=null && AdaptationAnalysis.facts(previous.evidenceMask()).stream().anyMatch(SmartAttackAnalyzer::registry))return;
+            var canonical=vanilla==AdaptationProfile.COLD?player.damageSources().freeze():player.damageSources().starve();
+            var override=DamageCategories.tableProfile(canonical.typeHolder());
+            if(override!=null){addRegistry(evidence,override);return;}
+        }
+        addRegistry(evidence,vanilla);
     }
     private static void addRegistry(Set<AdaptationAnalysis.Evidence> evidence,AdaptationProfile profile){
         try{evidence.add(AdaptationAnalysis.Evidence.valueOf("REGISTRY_"+profile.name()));}catch(IllegalArgumentException ignored){}
@@ -210,15 +228,15 @@ public final class SmartAttackAnalyzer {
         }tag.put("LearnedPatterns",examples);
         LearningController.checkpoint(player,false);
     }
-    public static void copy(ServerPlayer original,ServerPlayer replacement){MEMORIES.put(replacement,new LinkedHashMap<>(memories(original)));PATTERNS.put(replacement,LearnedPatterns.restore(patterns(original).save()));MEMORIES.remove(original);PATTERNS.remove(original);}
-    public static void forget(ServerPlayer player){MEMORIES.remove(player);PATTERNS.remove(player);PACE.remove(player.getUUID());}
+    public static void copy(ServerPlayer original,ServerPlayer replacement){MEMORIES.put(replacement,new LinkedHashMap<>(memories(original)));PATTERNS.put(replacement,LearnedPatterns.restore(patterns(original).save()));MEMORIES.remove(original);PATTERNS.remove(original);DeepAttackReview.forget(original);}
+    public static void forget(ServerPlayer player){MEMORIES.remove(player);PATTERNS.remove(player);PACE.remove(player.getUUID());DeepAttackReview.forget(player);}
     /** Null means no one knows what changed, so nothing learned can be kept. */
     public static void invalidatePatterns(ServerPlayer player,Set<String> changed){
         if(changed!=null){patterns(player).forget(changed);return;}
         PATTERNS.put(player,new LearnedPatterns());player.getPersistentData().getCompound(AdaptationWheel.MOD_ID).remove("LearnedPatterns");
     }
-    public static void clear(ServerPlayer player){MEMORIES.put(player,new LinkedHashMap<>());PATTERNS.put(player,new LearnedPatterns());PACE.remove(player.getUUID());CombatObserver.forget(player);LearningController.clear(player);}
-    public static void clearAll(){MEMORIES.clear();PATTERNS.clear();PACE.clear();}
+    public static void clear(ServerPlayer player){MEMORIES.put(player,new LinkedHashMap<>());PATTERNS.put(player,new LearnedPatterns());PACE.remove(player.getUUID());DeepAttackReview.forget(player);CombatObserver.forget(player);LearningController.clear(player);}
+    public static void clearAll(){MEMORIES.clear();PATTERNS.clear();PACE.clear();DeepAttackReview.clear();}
     public static AdaptationAnalysis.Memory memory(ServerPlayer player,String key){return memories(player).get(key);}
     /** Only a source-attributed debuff within five ticks may revise a weak text/fallback guess. */
     public static void sideEffect(ServerPlayer p,String key,AdaptationProfile effect){

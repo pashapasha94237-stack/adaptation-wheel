@@ -91,8 +91,53 @@ public final class ClassifierGameTests {
         var saved=AdaptationEvents.loadState(p).snapshots();
         check(h,saved.stream().anyMatch(e -> e.key().equals("damage:adaptationwheel:light_beam") && e.profile()==AdaptationProfile.LIGHT),
                 "Actual mod damage persists its inferred LIGHT profile");
-        check(h,saved.stream().anyMatch(e -> e.key().equals("mob:minecraft:zombie")),"Actual mod damage also discovers attacker immunity");
+        check(h,saved.stream().anyMatch(e -> e.key().equals("mob:minecraft:zombie") && e.profile()==AdaptationProfile.LIGHT),
+                "The species learns the named beam's light from this hit");
         check(h,DamageCategories.analyze(h.getLevel().damageSources().mobAttack(zombie)).size()==1,"Ordinary melee must not duplicate a species exposure");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=40)
+    public static void ghastProjectileVotesFollowTheCurrentAttack(GameTestHelper h) {
+        var level=h.getLevel();
+        TestPlayer p=new TestPlayer(level);
+        var ghast=EntityType.GHAST.create(level);
+        var arrow=level.damageSources().arrow(EntityType.ARROW.create(level),ghast);
+        var fireball=level.damageSources().fireball(new LargeFireball(level,ghast,0,0,0,1),ghast);
+        String species="mob:minecraft:ghast";
+        p.damage(arrow,1);tick(p);
+        check(h,analyzed(p,"damage:minecraft:arrow",AdaptationProfile.PROJECTILE,"native.projectile")
+                && analyzed(p,species,AdaptationProfile.PROJECTILE,"native.projectile"),"A neutral arrow teaches projectile on both rows");
+        p.damage(fireball,1);tick(p);
+        check(h,analyzed(p,"damage:minecraft:fireball",AdaptationProfile.FIRE,"registry.fire"),"The fireball retains its fire tag");
+        p.damage(arrow,1);tick(p);
+        check(h,SmartAttackAnalyzer.memory(p,species).votes().equals(Map.of(AdaptationProfile.PROJECTILE,2,AdaptationProfile.FIRE,1)),
+                "Only the fireball gives a fire vote");
+        check(h,analyzed(p,species,AdaptationProfile.PROJECTILE,"species.main")
+                && AdaptationEvents.state(p).snapshot(species).analysisConfidence()==66,
+                "Two arrows and one fireball give projectile two of the three votes");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=40)
+    public static void canonicalConditionKeepsExplicitProfileUntilNextCheckedHit(GameTestHelper h) {
+        TestPlayer p=new TestPlayer(h.getLevel());
+        var override=new DamageSource(holder(h,"opaque_override"));
+        for(var source:List.of(p.damageSources().freeze(),p.damageSources().starve())){
+            var condition=DamageCategories.analyze(source).get(0);
+            String key=condition.key();
+            String usualReason=source.is(DamageTypes.FREEZE)?"registry.cold":"registry.hunger";
+            AdaptationEvents.recordExposure(p,key,false);tick(p);
+            check(h,analyzed(p,key,condition.profile(),usualReason),"First condition observation should use the vanilla profile for "+key);
+            // Supply the resolved key at the receipt boundary without retagging vanilla types in the shared registry.
+            AdaptationEvents.recordExposure(p,key,false,override,1,1);tick(p);
+            check(h,analyzed(p,key,AdaptationProfile.MAGIC,"registry.magic"),"The explicit damage profile must win for "+key);
+            AdaptationEvents.save(p);SmartAttackAnalyzer.forget(p);
+            AdaptationEvents.recordExposure(p,key,false);tick(p);
+            check(h,analyzed(p,key,AdaptationProfile.MAGIC,"registry.magic"),"A source-less observation must retain the saved override for "+key);
+            p.damage(source,1);tick(p);
+            check(h,analyzed(p,key,condition.profile(),usualReason),"The next checked vanilla hit must restore its current profile for "+key);
+        }
         h.succeed();
     }
 

@@ -42,6 +42,7 @@ public final class WheelSkinScreen extends Screen {
     private boolean dragging, autoSpin = true;
     private double dragX, yawOffset;
     private float turnFrom, turnTo, clickStart = -1e9F;
+    private final ClassicWheelMotion.StageQueue classicTurns = new ClassicWheelMotion.StageQueue();
 
     public WheelSkinScreen(Screen parent, Consumer<WheelSkin> configured) {
         super(Component.translatable("skin.adaptationwheel.title"));
@@ -120,6 +121,7 @@ public final class WheelSkinScreen extends Screen {
         turnFrom = turn(t);
         turnTo += Mth.PI / 4;
         clickStart = t;
+        if (SKINS[selected] == WheelSkin.CLASSIC) classicTurns.advance(t);
     }
 
     private void select(int index) {
@@ -252,7 +254,8 @@ public final class WheelSkinScreen extends Screen {
         g.fillGradient(l.px0, l.py0, l.px1, l.py1, PREVIEW_TOP, PREVIEW_BOTTOM);
         double yaw = Math.PI - 0.6 + yawOffset + (autoSpin ? t * 0.3 : 0);
         SkinRenderer.Camera camera = new SkinRenderer.Camera(yaw, 0.3, l.compact ? 74 : 70, 35);
-        SkinRenderer.preview(g, minecraft.player, SKINS[selected], l.px0, l.py0, l.px1, l.py1, camera, turn(t), pulse(t), t + 2);
+        SkinRenderer.preview(g, minecraft.player, SKINS[selected], l.px0, l.py0, l.px1, l.py1, camera, turn(t), pulse(t), t + 2,
+                SKINS[selected] == WheelSkin.CLASSIC ? classicTurns.sample(t) : ClassicWheelMotion.REST);
         g.renderOutline(l.px0, l.py0, l.px1 - l.px0, l.py1 - l.py0, PREVIEW_EDGE);
         String hint = Component.translatable(l.compact ? "skin.adaptationwheel.drag.short" : "skin.adaptationwheel.drag").getString();
         g.drawString(font, fit(font, hint, l.clickX - l.px0 - 12), l.px0 + 6, l.py0 + 6, FAINT, false);

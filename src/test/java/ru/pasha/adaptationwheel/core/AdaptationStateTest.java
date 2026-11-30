@@ -9,6 +9,8 @@ public final class AdaptationStateTest {
         StackCountTest.run();
         CombatKnowledgeTest.run();
         LearnedPatternsTest.run();GuidedAimTest.run();ResearchMemoryTest.run();StatePlanTest.run();NativeStateMathTest.run();
+        DeepAttackAnalysisTest.run();
+        ru.pasha.adaptationwheel.server.DeepAttackResourcesTest.run();
         stagedDurations(); acceleration(); independentSources(); equipmentAndToggles();
         bossFifthStage(); persistenceAndDeath(); migration(); defensiveRestore();
         timerNeverJumpsOnContact(); clientClockUsesAdaptationTime(); classifiedProfileSurvivesRestore();

@@ -18,6 +18,7 @@ import net.minecraftforge.gametest.*;
 import ru.pasha.adaptationwheel.AdaptationWheel;
 import ru.pasha.adaptationwheel.core.WheelSkin;
 import ru.pasha.adaptationwheel.net.WheelNetwork;
+import ru.pasha.adaptationwheel.net.GuardHit;
 import ru.pasha.adaptationwheel.server.AdaptationEvents;
 
 /**
@@ -28,6 +29,29 @@ import ru.pasha.adaptationwheel.server.AdaptationEvents;
 @PrefixGameTestTemplate(false)
 public final class SkinGameTests {
     private static final ResourceLocation CHANNEL = new ResourceLocation(AdaptationWheel.MOD_ID, "state");
+
+    @GameTest(template = "empty")
+    public static void combatJournalReportsUseTheWearersConnection(GameTestHelper h) {
+        var packets = new ArrayList<Packet<?>>();
+        var wearer = player(h, "GuardJournal", packets);
+        var reports = List.of(
+                new GuardHit("damage:minecraft:explosion", "minecraft:ghast", "damage:minecraft:explosion", 4, 100, 0, 1),
+                new GuardHit("damage:minecraft:arrow", "minecraft:skeleton", "", 0, 0, 3.5f, 1),
+                new GuardHit("", "", "", 0, 0, -1, 2));
+        for (var report : reports) WheelNetwork.guardHit(wearer, report);
+        var received = new ArrayList<GuardHit>();
+        for (var packet : packets) {
+            if (!(packet instanceof ClientboundCustomPayloadPacket payload) || !payload.getIdentifier().equals(CHANNEL)) continue;
+            var data = payload.getData();
+            if (data.readUnsignedByte() == 12) {
+                received.add(new GuardHit(data.readUtf(256), data.readUtf(256), data.readUtf(256),
+                        data.readUnsignedByte(), data.readUnsignedByte(), data.readFloat(), data.readVarInt()));
+                check(h, !data.isReadable(), "Unexpected bytes in a journal entry");
+            }
+        }
+        check(h, reports.equals(received), "The wearer must receive all measured, unprotected and ambiguous hits in order");
+        h.succeed();
+    }
 
     @GameTest(template = "empty")
     public static void lookTravelsToEveryViewer(GameTestHelper h) {

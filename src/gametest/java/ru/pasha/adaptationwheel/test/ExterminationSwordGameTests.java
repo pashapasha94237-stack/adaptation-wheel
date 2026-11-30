@@ -2,7 +2,10 @@ package ru.pasha.adaptationwheel.test;
 
 import com.mojang.authlib.GameProfile;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.*;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
@@ -14,6 +17,7 @@ import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
@@ -25,6 +29,7 @@ import net.minecraftforge.fml.config.*;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import ru.pasha.adaptationwheel.item.ExterminationSwordItem;
+import ru.pasha.adaptationwheel.item.BladeGuard;
 import ru.pasha.adaptationwheel.server.*;
 
 @GameTestHolder(AdaptationWheel.MOD_ID)
@@ -186,12 +191,130 @@ public final class ExterminationSwordGameTests {
 
     @GameTest(template="empty",timeoutTicks=60)
     public static void fireballParryRedirectsAccelerationAndPreservesProjectile(GameTestHelper h) {
-        TestPlayer p=new TestPlayer(h.getLevel());var blaze=EntityType.BLAZE.create(h.getLevel());blaze.setPos(0,100,8);learn(p,blaze);
-        var edge=ru.pasha.adaptationwheel.item.BladeGuard.edge(p);
-        var ball=EntityType.SMALL_FIREBALL.create(h.getLevel());ball.setOwner(blaze);ball.setPos(edge[0].add(edge[1]).scale(.5).add(0,0,1));ball.setDeltaMovement(0,0,-1);
-        ball.zPower=-0.1;var reflected=impact(ball,p);
-        check(h,reflected.isCanceled() && !ball.isRemoved() && ball.getOwner()==p,"Parry reuses the original fireball rather than deleting or duplicating it");
-        check(h,ball.getDeltaMovement().z>0 && ball.zPower>0,"Both fireball velocity and acceleration point back at the attacker");
+        var level = h.getLevel();
+        TestPlayer p = new TestPlayer(level);
+        var blaze = EntityType.BLAZE.create(level);
+        blaze.setPos(2, 102, 8);
+        learn(p, blaze);
+
+        var ball = EntityType.SMALL_FIREBALL.create(level);
+        ball.setOwner(blaze);
+        aimAtBlade(ball, p, 1, 1);
+        ball.zPower = -0.1;
+        var tracked = EntityType.SMALL_FIREBALL.create(level);
+        tracked.recreateFromPacket((ClientboundAddEntityPacket) ball.getAddEntityPacket());
+        check(h, tracked.zPower < 0, "The tracking replica starts with the incoming acceleration");
+
+        var reflected = impact(ball, p);
+        check(h, reflected.isCanceled() && !ball.isRemoved() && ball.getOwner() == p,
+                "Parry reuses the original fireball");
+        check(h, ball.getDeltaMovement().z > 0 && ball.zPower > 0,
+                "Both fireball velocity and acceleration point back at the attacker");
+        ProjectileParry.applyReflection(tracked, p, ball.position(), ball.getDeltaMovement());
+        var acceleration = new Vec3(ball.xPower, ball.yPower, ball.zPower);
+        check(h, Math.abs(acceleration.length() - 0.1) < 1e-9,
+                "Reflection preserves the magnitude of the acceleration");
+        check(h, acceleration.distanceTo(new Vec3(tracked.xPower, tracked.yPower, tracked.zPower)) < 1e-9,
+                "The same owner, position and velocity update must steer the tracked fireball identically");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void earlierVanillaEntityHitWinsOverBladeContact(GameTestHelper h) {
+        var level = h.getLevel();
+        TestPlayer p = new TestPlayer(level);
+        p.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(1, 3, 1))));
+        var shooter = EntityType.SKELETON.create(level);
+        shooter.setPos(p.position().add(0, 0, 8));
+        learn(p, shooter);
+
+        Vec3 centre = bladeCentre(p);
+        var zombie = EntityType.ZOMBIE.create(level);
+        zombie.setPos(centre.x, p.getY(), centre.z + 1.25);
+        zombie.setNoAi(true);
+        check(h, level.addFreshEntity(zombie), "The earlier target must be in the level's entity queries");
+        try {
+            var shot = arrow(p, shooter, true);
+            aimAtBlade(shot, p, 3, 4);
+            check(h, !ProjectileParry.tryParry(shot, p) && shot.getOwner() == shooter,
+                    "A vanilla target before the blade prevents reflection");
+            float health = zombie.getHealth();
+            shot.tick();
+            check(h, zombie.getHealth() < health, "The ordinary arrow tick must hit that earlier target");
+
+            zombie.setPos(centre.x, p.getY(), centre.z - 0.65);
+            var clear = arrow(p, shooter, true);
+            aimAtBlade(clear, p, 3, 4);
+            check(h, ProjectileParry.tryParry(clear, p) && clear.getOwner() == p,
+                    "The same vanilla target behind the blade must not prevent reflection");
+        } finally {
+            zombie.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void bladeSweepUsesVanillaOwnerCollision(GameTestHelper h) {
+        var level = h.getLevel();
+        TestPlayer p = new TestPlayer(level);
+        p.setPos(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(1, 3, 1))));
+        Vec3 centre = bladeCentre(p);
+        var shooter = EntityType.SKELETON.create(level);
+        shooter.setPos(centre.x, p.getY(), centre.z + 1.25);
+        shooter.setNoAi(true);
+        check(h, level.addFreshEntity(shooter), "The owner must be visible to collision queries");
+        try {
+            learn(p, shooter);
+            var shot = arrow(p, shooter, true);
+            aimAtBlade(shot, p, 3, 4);
+            var data = new CompoundTag();
+            shot.addAdditionalSaveData(data);
+            data.putBoolean("LeftOwner", true);
+            shot.readAdditionalSaveData(data);
+            check(h, shot.getOwner() == shooter && !ProjectileParry.tryParry(shot, p),
+                    "An arrow can hit its owner after leaving the owner");
+
+            var fresh = arrow(p, shooter, true);
+            aimAtBlade(fresh, p, 3, 4);
+            check(h, ProjectileParry.tryParry(fresh, p), "A fresh arrow ignores its owner as vanilla does");
+        } finally {
+            shooter.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void parryPreservesArrowPickupRules(GameTestHelper h) {
+        var level = h.getLevel();
+        TestPlayer p = new TestPlayer(level);
+        var shooter = EntityType.SKELETON.create(level);
+        shooter.setPos(0, 100, 8);
+        learn(p, shooter);
+        for (var pickup : AbstractArrow.Pickup.values()) {
+            var shot = arrow(p, shooter, true);
+            shot.pickup = pickup;
+            check(h, impact(shot, p).isCanceled() && shot.getOwner() == p, "The arrow must be reflected");
+            check(h, shot.pickup == pickup, "Reflection must preserve arrow pickup rule " + pickup);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void fishingBobberKeepsItsOriginalFishingLine(GameTestHelper h) {
+        var level = h.getLevel();
+        TestPlayer p = new TestPlayer(level);
+        TestPlayer angler = new TestPlayer(level);
+        angler.setPos(0, 100, 8);
+        learn(p, angler);
+        var bobber = new FishingHook(angler, level, 0, 0);
+        aimAtBlade(bobber, p, 1, 1);
+        check(h, !ProjectileParry.tryParry(bobber, p) && !impact(bobber, p).isCanceled(),
+                "Neither the sweep nor the impact handler reflects a fishing bobber");
+        check(h, bobber.getOwner() == angler && angler.fishing == bobber && p.fishing == null,
+                "The original fishing line must remain attached only to the angler");
+        check(h, p.getUseItem().getDamageValue() == 0, "Ignoring a bobber must not spend durability");
+        bobber.discard();
+        check(h, angler.fishing == null, "Removing the bobber must leave the angler free to cast again");
         h.succeed();
     }
 
@@ -225,6 +348,12 @@ public final class ExterminationSwordGameTests {
         var centre=edge[0].add(edge[1]).scale(.5);
         var miss=arrow(p,shooter,true);miss.setPos(centre.add(2,0,3));miss.setDeltaMovement(0,0,-6);
         check(h,!ProjectileParry.tryParry(miss,p)&&miss.getOwner()==shooter,"A nearby arrow missing the blade must remain unreflected");
+        var outgoing = arrow(p, shooter, true);
+        aimAtBlade(outgoing, p, -1, -2);
+        check(h, BladeGuard.contact(p, outgoing.position(), outgoing.position().add(outgoing.getDeltaMovement())) != null,
+                "The outgoing test shot crosses the blade capsule");
+        check(h, !ProjectileParry.tryParry(outgoing, p) && outgoing.getOwner() == shooter,
+                "A shot moving with the defender's current aim cannot be reflected");
         var fast=arrow(p,shooter,true);fast.setPos(centre.add(0,0,3));fast.setDeltaMovement(0,0,-6);
         check(h,ProjectileParry.tryParry(fast,p),"Swept collision catches an arrow crossing the whole blade in one tick");
         check(h,fast.position().distanceTo(centre)<.3,"The contact stays on the physical blade");
@@ -240,6 +369,14 @@ public final class ExterminationSwordGameTests {
         for(int i=0;i<2;i++)check(h,Math.abs(right[i].x+left[i].x)<1e-5 && Math.abs(right[i].y-left[i].y)<1e-5
                 && Math.abs(right[i].z-left[i].z)<1e-5,"Both handedness settings must mirror the physical worn blade");
         h.succeed();
+    }
+    private static Vec3 bladeCentre(TestPlayer player) {
+        var edge = BladeGuard.edge(player);
+        return edge[0].add(edge[1]).scale(0.5);
+    }
+    private static void aimAtBlade(Projectile shot, TestPlayer player, double distance, double speed) {
+        shot.setPos(bladeCentre(player).add(0, 0, distance));
+        shot.setDeltaMovement(0, 0, -speed);
     }
     private static AbstractArrow arrow(TestPlayer p,LivingEntity owner,boolean front) {
         var edge=ru.pasha.adaptationwheel.item.BladeGuard.edge(p);

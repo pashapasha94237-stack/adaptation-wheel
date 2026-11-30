@@ -23,7 +23,8 @@ public final class WheelSkinClient {
     /** While the look menu draws its preview: the player shown there wears this look, turn and pulse instead. */
     static Preview preview;
 
-    record Preview(LivingEntity player, WheelSkin skin, float turn, float pulse, float seconds) {
+    record Preview(LivingEntity player, WheelSkin skin, float turn, float pulse, float seconds,
+                   ClassicWheelMotion.Pose classicMotion) {
     }
 
     private WheelSkinClient() {

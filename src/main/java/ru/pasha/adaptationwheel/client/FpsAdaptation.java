@@ -19,7 +19,7 @@ import java.lang.reflect.Method;
 /** Local frame-time adaptation; never changes server health, damage or tick rate. */
 public final class FpsAdaptation {
     public static final String KEY = "client:low_fps";
-    private static final StageDurations DURATIONS = StageDurations.seconds(20,50,80,110,140);
+    private static final StageDurations DURATIONS = FpsAdaptationState.DURATIONS;
     private static final CatalogueEntry CATALOGUE = new CatalogueEntry(KEY,"adaptationwheel.fps.name","Low FPS",AdaptationProfile.ENVIRONMENT,DURATIONS);
     private static final StageProtections NO_DAMAGE_BONUS = new StageProtections(0,0,0,0);
     private static final FpsAdaptationState STATE = new FpsAdaptationState();
@@ -29,6 +29,7 @@ public final class FpsAdaptation {
     private static long lastSaved, turnStarted;
     private static int measuredFps;
     private static float turnFrom, turnTarget;
+    private static final ClassicWheelMotion.StageQueue CLASSIC_TURNS = new ClassicWheelMotion.StageQueue();
     private static WheelEntry cachedEntry;
     private static long smokeNaturalStarted, smokeNaturalFrames, smokeNaturalEligibleFrames;
 
@@ -37,6 +38,7 @@ public final class FpsAdaptation {
         loaded=true;
         STATE.restore(FpsAdaptationConfig.STAGE.get(),FpsAdaptationConfig.WORK.get(),FpsAdaptationConfig.STARTED.get());
         turnFrom=turnTarget=STATE.level()*Mth.PI/4;
+        CLASSIC_TURNS.reset(STATE.level()*ClassicWheelMotion.STEP);
         refreshEntry();
     }
 
@@ -104,6 +106,7 @@ public final class FpsAdaptation {
     private static void completeStage(int stage,long now) {
         var mc=Minecraft.getInstance();
         turnFrom=angle(0); turnTarget+=Mth.PI/4; turnStarted=now;
+        CLASSIC_TURNS.advance(now / 1e9);
         mc.player.playSound(AdaptationWheel.ADAPTED_SOUND.get(),0.8F,1.0F);
         mc.player.displayClientMessage(Component.translatable("adaptationwheel.fps.stage",stage),false);
         save();
@@ -138,9 +141,14 @@ public final class FpsAdaptation {
     public static boolean qualifying() { load(); return !STATE.started() && STATE.qualifyingSeconds()>0; }
     public static double qualificationRemainingSeconds() { load(); return Math.max(0,FpsAdaptationState.REQUIRED_LOW_FPS_SECONDS-STATE.qualifyingSeconds()); }
     public static void setEnabled(boolean value) {
-        load(); ru.pasha.adaptationwheel.ConfigWatch.ownSave(FpsAdaptationConfig.SPEC,()->FpsAdaptationConfig.ENABLED.set(value)); pauseWindow(); refreshEntry();
-        if(!value) { applyBoost(false);STATE.interruptQualification();refreshEntry(); }
+        load(); ru.pasha.adaptationwheel.ConfigWatch.ownSave(FpsAdaptationConfig.SPEC,()->FpsAdaptationConfig.ENABLED.set(value));
+        enabledChanged();
         save();
+    }
+    static void enabledChanged() {
+        load();
+        pauseWindow(); refreshEntry();
+        if(!enabled()) { applyBoost(false);STATE.interruptQualification();refreshEntry(); }
     }
     public static float angle(float partialTick) {
         if(turnStarted==0) return turnTarget;
@@ -149,6 +157,9 @@ public final class FpsAdaptation {
     }
     public static float completionAge(float partialTick) {
         return turnStarted==0?Float.MAX_VALUE:(System.nanoTime()-turnStarted)/50_000_000.0F;
+    }
+    static ClassicWheelMotion.Pose classicPose() {
+        return CLASSIC_TURNS.sample(System.nanoTime() / 1e9);
     }
     private static void save() {
         if(!loaded) return;
@@ -166,6 +177,7 @@ public final class FpsAdaptation {
         applyBoost(false); pauseWindow(); measuredFps=0;
         STATE.interruptQualification();refreshEntry();
         if(loaded) turnFrom=turnTarget=STATE.level()*Mth.PI/4;
+        CLASSIC_TURNS.reset(loaded ? STATE.level()*ClassicWheelMotion.STEP : 0);
         turnStarted=0;
     }
     public static boolean optimizerAvailable() {
@@ -252,10 +264,10 @@ public final class FpsAdaptation {
         if(STATE.started()) throw new IllegalStateException("60 FPS incorrectly started adaptation");
         for(int i=0;i<5;i++) acceptMeasurement(59,1,System.nanoTime());
         if(!STATE.started()) throw new IllegalStateException("59 FPS did not qualify");
-        for(int i=0;i<20;i++) acceptMeasurement(1,1,System.nanoTime());
+        for(int i=0;i<10;i++) acceptMeasurement(1,1,System.nanoTime());
         if(STATE.level()!=1) throw new IllegalStateException("1 FPS did not complete the first stage");
         if(boostApplied) throw new IllegalStateException("Optimization unlocked before the last stage");
-        for(int i=0;i<240;i++) acceptMeasurement(59,1,System.nanoTime());
+        for(int i=0;i<120;i++) acceptMeasurement(59,1,System.nanoTime());
         tick();
         if(!STATE.completed() || !boostApplied) throw new IllegalStateException("Fourth stage did not activate optimization");
         setEnabled(false);

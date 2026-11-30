@@ -11,6 +11,7 @@ public final class ClientWheelStateTest {
         exactRatesBetweenUpdates();
         delayedSnapshotsKeepTheSameRate();
         slowServerCannotAccumulatePredictionDrift();
+        classicMotionKeepsItsPose();
         ClientWheelState.clear();
         accept(true,true,entry(3,true,true,true),3);
         float idle=state().turn(0);ticks(100);
@@ -36,6 +37,49 @@ public final class ClientWheelStateTest {
         close(state().turn(0),finished,"Completed existence adaptation stops rotating");
         ClientWheelState.clear();
         System.out.println("ClientWheelStateTest: continuous existence rotation, sync, pause and completion passed.");
+    }
+    private static void classicMotionKeepsItsPose() {
+        ClientWheelState.clear();
+        accept(true,true,entry(2,true,true,true),2);
+        accept(true,true,entry(3,true,true,true),3);
+        double start=state().classicPose(0).yaw();
+        ticks(2);
+        var anticipation=state().classicPose(.8f);
+        linearClose(anticipation.yaw(),start-Math.toRadians(5),"First classic click winds back five degrees");
+        linearClose(anticipation.lift(),-.018,"First classic click dips");
+        ticks(8);
+        var inFlight=state().classicPose(0);
+        accept(true,true,entry(3,true,true,true),4);
+        closePose(state().classicPose(0),inFlight,"A queued click keeps the current pose");
+        ticks(8);
+        closePose(state().classicPose(0),ClassicWheelMotion.still(start+ClassicWheelMotion.STEP),"The second click starts at the first latch");
+        ticks(18);
+        closePose(state().classicPose(0),ClassicWheelMotion.still(start+2*ClassicWheelMotion.STEP),"Two clicks produce exactly 90 degrees");
+
+        var settled=state().classicPose(0);
+        accept(true,true,entry(4,true,true,true),4);
+        closePose(state().classicPose(0),settled,"Existence starts at the latched angle");
+        ticks(23);
+        var spinning=state().classicPose(0);
+        accept(true,true,entry(4,true,true,true),4);
+        closePose(state().classicPose(0),spinning,"A refresh keeps the spin phase");
+        ticks(80);
+        closePose(state().classicPose(0),spinning.plus(ClassicWheelMotion.still(2*Math.PI)),"The spin repeats every four seconds");
+        var beforeStop=state().classicPose(0);
+        accept(true,true,entry(5,true,false,false),5);
+        closePose(state().classicPose(0),beforeStop,"The fifth-stage click starts at the current spin angle");
+        ticks(18);
+        var afterStop=state().classicPose(0);
+        closePose(afterStop,ClassicWheelMotion.still(afterStop.yaw()),"The wheel settles level again");
+        ticks(80);
+        closePose(state().classicPose(0),afterStop,"The final angle persists after the fifth stage");
+        ClientWheelState.clear();
+    }
+    private static void closePose(ClassicWheelMotion.Pose actual,ClassicWheelMotion.Pose expected,String message) {
+        linearClose(actual.yaw(),expected.yaw(),message+" (yaw)");
+        linearClose(actual.lift(),expected.lift(),message+" (lift)");
+        linearClose(actual.pitch(),expected.pitch(),message+" (pitch)");
+        linearClose(actual.roll(),expected.roll(),message+" (roll)");
     }
     private static void exactRatesBetweenUpdates() {
         for(int hits:new int[]{1,4,6}) {

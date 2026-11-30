@@ -29,8 +29,8 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Draws a wheel look, on a player in the world and in the look menu. The classic wheel keeps its original model and
- * texture; the other looks are {@link SkinRig}s: their boxes go into one lit pass and one unlit pass for glowing
+ * Draws a wheel look on a player in the world and in the look menu. The classic wheel has its own bevelled mesh;
+ * the other looks are {@link SkinRig}s: their boxes go into one lit pass and one unlit pass for glowing
  * materials (the beacon beam's shader has no shading, so a glowing face is as bright as the model shows it).
  */
 public final class SkinRenderer {
@@ -105,7 +105,7 @@ public final class SkinRenderer {
         try {
             look = new Look(skin, SkinRig.load(skin.resource()));
         } catch (RuntimeException failure) {
-            LogUtils.getLogger().error("Wheel look {} could not be loaded; the classic wheel is drawn instead", skin.id, failure);
+            LogUtils.getLogger().error("Wheel look {} could not be loaded; the original cuboid wheel is drawn instead", skin.id, failure);
         }
         LOOKS.put(skin, look);
         return look;
@@ -122,11 +122,29 @@ public final class SkinRenderer {
         return look == null ? -14.72F : look.rig.mountY;
     }
 
+    static void renderClassic(PoseStack pose, MultiBufferSource buffers, int light, ClassicWheelMotion.Pose motion) {
+        pose.pushPose();
+        pose.translate(0, -0.92 - motion.lift(), 0);
+        if (motion.roll() != 0) pose.mulPose(Axis.ZP.rotation((float) -motion.roll()));
+        if (motion.pitch() != 0) pose.mulPose(Axis.XP.rotation((float) -motion.pitch()));
+        pose.mulPose(Axis.YP.rotation((float) (motion.yaw() % (2 * Math.PI))));
+        var vertices = buffers.getBuffer(RenderType.entityCutoutNoCull(CLASSIC_TEXTURE));
+        if (!ClassicWheelMesh.render(pose.last(), vertices, light)) {
+            classic().render(pose, vertices, light, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1);
+        }
+        pose.popPose();
+    }
+
     /**
      * Draws a look with the pose at the head's pivot in player model space (blocks, Y down): {@code turn} in radians
      * (45° a stage), {@code pulse} the stage pulse, {@code seconds} the clock of the looks' own motion.
      */
-    static void render(WheelSkin skin, PoseStack pose, MultiBufferSource buffers, int light, float turn, float pulse, float seconds) {
+    static void render(WheelSkin skin, PoseStack pose, MultiBufferSource buffers, int light, float turn, float pulse,
+                       float seconds, ClassicWheelMotion.Pose classicMotion) {
+        if (skin == WheelSkin.CLASSIC) {
+            renderClassic(pose, buffers, light, classicMotion);
+            return;
+        }
         Look look = look(skin);
         pose.pushPose();
         if (look == null) {
@@ -280,7 +298,7 @@ public final class SkinRenderer {
         // player model space (Y down, origin at the neck) into the world (y up, the neck at 24 units)
         pose.translate(0, 24 / 16F, 0);
         pose.scale(-1, -1, 1);
-        render(skin, pose, g.bufferSource(), LightTexture.FULL_BRIGHT, 0, 1, 2);
+        render(skin, pose, g.bufferSource(), LightTexture.FULL_BRIGHT, 0, 1, 2, ClassicWheelMotion.REST);
         end(g);
         g.disableScissor();
     }
@@ -290,7 +308,7 @@ public final class SkinRenderer {
      * {@code turn}/{@code pulse}/{@code seconds} drive the look exactly as a worn wheel.
      */
     static void preview(GuiGraphics g, LivingEntity player, WheelSkin skin, int x0, int y0, int x1, int y1, Camera camera,
-                        float turn, float pulse, float seconds) {
+                        float turn, float pulse, float seconds, ClassicWheelMotion.Pose classicMotion) {
         g.flush();
         g.enableScissor(x0, y0, x1, y1);
         // a tall narrow preview (a narrow window that is very high) must not cut the wheel at the sides
@@ -299,7 +317,7 @@ public final class SkinRenderer {
         if (player == null) {
             pose.translate(0, 24 / 16F, 0);
             pose.scale(-1, -1, 1);
-            render(skin, pose, g.bufferSource(), LightTexture.FULL_BRIGHT, turn, pulse, seconds);
+            render(skin, pose, g.bufferSource(), LightTexture.FULL_BRIGHT, turn, pulse, seconds, classicMotion);
         } else {
             // facing the camera's start as in the program's view: body and head at 180°, looking straight ahead
             float body = player.yBodyRot, bodyO = player.yBodyRotO, head = player.yHeadRot, headO = player.yHeadRotO;
@@ -311,7 +329,7 @@ public final class SkinRenderer {
             player.xRotO = 0;
             EntityRenderDispatcher dispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
             WheelSkinClient.Preview previous = WheelSkinClient.preview;
-            WheelSkinClient.preview = new WheelSkinClient.Preview(player, skin, turn, pulse, seconds);
+            WheelSkinClient.preview = new WheelSkinClient.Preview(player, skin, turn, pulse, seconds, classicMotion);
             try {
                 dispatcher.setRenderShadow(false);
                 RenderSystem.runAsFancy(() -> dispatcher.render(player, 0, 0, 0, 0, 1, pose, g.bufferSource(), LightTexture.FULL_BRIGHT));

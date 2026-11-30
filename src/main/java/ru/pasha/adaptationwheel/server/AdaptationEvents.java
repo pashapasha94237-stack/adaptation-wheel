@@ -120,11 +120,12 @@ public final class AdaptationEvents {
         if(ru.pasha.adaptationwheel.core.MetaMechanic.fromKey(key)!=null){player.displayClientMessage(Component.translatable("meta.adaptationwheel.stage_complete",DamageCategories.displayName(key),stage).withStyle(ChatFormatting.GOLD),false);return;}
         if(stage==5&&key.startsWith("mob:")&&WorldSlash.unlocked(player))
             player.displayClientMessage(Component.translatable("message.adaptationwheel.world_slash_unlocked").withStyle(ChatFormatting.LIGHT_PURPLE),false);
+        var row=state(player).snapshot(key);
         player.displayClientMessage(Component.translatable(stage == 5
                 ? "message.adaptationwheel.existence" : "message.adaptationwheel.stage",
                 // «Отравление: этап 4/4 пройден — защита 100%»: the stage number says what was completed; a boss has a fifth.
                 DamageCategories.displayName(key),AdaptationState.reductionPercent(stage),stage,
-                state(player).snapshots().stream().anyMatch(s->s.key().equals(key)&&s.boss())&&ru.pasha.adaptationwheel.core.AdaptationTimings.existenceEnabled()?5:4)
+                row!=null && row.boss() && AdaptationTimings.existenceEnabled()?5:4)
                 .withStyle(ChatFormatting.GOLD),false);
     }
     /** A command raised a stage: what a completion does, except the optional heal. */
@@ -133,12 +134,13 @@ public final class AdaptationEvents {
         player.serverLevel().playSound(null,player.getX(),player.getY(),player.getZ(),AdaptationWheel.ADAPTED_SOUND.get(),SoundSource.PLAYERS,1,1);
         announceStage(player,key);
     }
-    public static void discardQueuedDamage(ServerPlayer player) { RECEIVED_DAMAGE.remove(player); }
+    public static void discardQueuedDamage(ServerPlayer player) { RECEIVED_DAMAGE.remove(player); GuardJournal.forget(player); }
     /** A persistent condition is one exposure, not an extra hit on every native tick. */
     public static void continuousExposure(ServerPlayer player,String key) {
-        if(!active(player)||!state(player).categoryEnabled(key))return;
-        if(state(player).snapshots().stream().anyMatch(s->s.key().equals(key)&&s.running())
-                ||RECEIVED_DAMAGE.getOrDefault(player,List.of()).stream().anyMatch(h->h.key().equals(key)))return;
+        if(!active(player))return;
+        var row=state(player).snapshot(key);
+        if(row!=null && (!row.enabled() || row.running()))return;
+        if(RECEIVED_DAMAGE.getOrDefault(player,List.of()).stream().anyMatch(h->h.key().equals(key)))return;
         SmartAttackAnalyzer.continuous(player,key);
         state(player).hit(key,false);
     }
@@ -218,10 +220,10 @@ public final class AdaptationEvents {
     }
     private static boolean contactEligible(ServerPlayer player,DamageCategories.Exposure exposure,List<Hit> queued) {
         String key=exposure.key();
-        return state(player).snapshots().stream().anyMatch(p -> p.key().equals(key)
-                && AdaptationState.canProgress(p.boss(),p.stage())
-                && (p.running() && !p.finished() || exposure.boss() && p.stage()==4))
-                || queued.stream().anyMatch(hit -> hit.key().equals(key));
+        var row=state(player).snapshot(key);
+        if(row!=null && AdaptationState.canProgress(row.boss(),row.stage())
+                && (row.running() && !row.finished() || exposure.boss() && row.stage()==4))return true;
+        return queued.stream().anyMatch(hit -> hit.key().equals(key));
     }
     private static List<DamageCategories.Exposure> exposures(ServerPlayer player,DamageSource source) {
         // Rebuilt JJC/First Aid notifications belong to the original physical
@@ -236,8 +238,8 @@ public final class AdaptationEvents {
         // Lingering unattributed wither damage also respects a learned Wither species,
         // without inventing a boss before actual exposure to that opponent.
         if(source.is(DamageTypes.WITHER) && source.getEntity()==null && source.getDirectEntity()==null) {
-            state(player).snapshots().stream().filter(p -> p.key().equals("mob:minecraft:wither"))
-                .findFirst().ifPresent(p -> result.add(new DamageCategories.Exposure(p.key(),p.profile(),p.boss())));
+            var wither=state(player).snapshot("mob:minecraft:wither");
+            if(wither!=null)result.add(new DamageCategories.Exposure(wither.key(),wither.profile(),wither.boss()));
         }
         result.addAll(JujutsuCompatibility.exposures(source));
         var precise=ModAttackCompatibility.exposure(player,source);
@@ -254,9 +256,20 @@ public final class AdaptationEvents {
         }
         return List.copyOf(result);
     }
-    private static double damageMultiplier(ServerPlayer player,DamageSource source) {
+    record Mitigation(String sourceKey, String key, int stage, double multiplier) {
+        int percent() { return (int)Math.round((1 - multiplier) * 100); }
+    }
+
+    private static Mitigation mitigation(ServerPlayer player,DamageSource source) {
         source=ModAttackCompatibility.impactSource(player,source);
+        if (source.is(DamageTypes.FELL_OUT_OF_WORLD)) {
+            var mechanic = ru.pasha.adaptationwheel.core.MetaMechanic.VOID_FALL;
+            int stage = MetaServer.active(player, mechanic) ? state(player).stage(mechanic.key) : 0;
+            double multiplier = 1 - ru.pasha.adaptationwheel.core.StageProtections.DEFAULTS.percent(stage) / 100.0;
+            return new Mitigation(mechanic.key, stage > 0 ? mechanic.key : "", stage, multiplier);
+        }
         var exposures=exposures(player,source);
+        var state=state(player);
         boolean precise=exposures.stream().anyMatch(e->e.key().startsWith("attack:"));
         boolean basicPhysical=DamageCategories.profile(source)==AdaptationProfile.PHYSICAL
                 &&!(source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile);
@@ -264,20 +277,45 @@ public final class AdaptationEvents {
                 &&exposures.stream().anyMatch(e->!e.key().startsWith("mob:"));
         // Learning a creature's ordinary bite must not silently unlock immunity to its breath.
         // Species progress is still earned for its separate fifth existence stage.
-        double multiplier=exposures.stream().filter(e->precise?e.key().startsWith("attack:")||e.key().startsWith("mob:")&&state(player).existenceAdapted(e.key())
-                :!distinct||!e.key().startsWith("mob:")||state(player).existenceAdapted(e.key()))
-            .mapToDouble(e -> state(player).damageMultiplier(e.key())).min().orElse(1);
+        String sourceKey="";
+        String winner="";
+        double multiplier=1;
+        int stage=0;
+        for(var exposure : exposures) {
+            String key=exposure.key();
+            boolean mob=key.startsWith("mob:");
+            if(sourceKey.isEmpty() || sourceKey.startsWith("mob:") && !mob || key.startsWith("attack:"))
+                sourceKey=key;
+            if(precise && !key.startsWith("attack:") && !mob) continue;
+            if((precise || distinct) && mob && !state.existenceAdapted(key)) continue;
+            double factor=state.damageMultiplier(key);
+            int degree=state.stage(key);
+            if(factor<multiplier || factor==multiplier && factor<1 && degree>stage) {
+                winner=key; multiplier=factor; stage=degree;
+            }
+        }
         // Plain blows stopped starting a row of their own in 4.43; what was earned on one before that still protects.
         var earned=DamageCategories.plainMelee(source)?ModAttackCompatibility.exposure(player,source):null;
-        return earned==null?multiplier:Math.min(multiplier,state(player).damageMultiplier(earned.key()));
+        if(earned!=null) {
+            double factor=state.damageMultiplier(earned.key());
+            int degree=state.stage(earned.key());
+            if(factor<multiplier || factor==multiplier && factor<1 && degree>stage) {
+                winner=earned.key(); multiplier=factor; stage=degree;
+            }
+        }
+        if(sourceKey.isEmpty()) sourceKey=source.typeHolder().unwrapKey()
+                .map(type -> "damage:"+type.location()).orElse("damage:adaptationwheel:unknown");
+        return new Mitigation(sourceKey,winner,stage,multiplier);
     }
-    static double expectedMultiplier(ServerPlayer player,DamageSource source){return damageMultiplier(player,source);}
+    static double expectedMultiplier(ServerPlayer player,DamageSource source){return mitigation(player,source).multiplier();}
 
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void onAttack(LivingAttackEvent event) {
         if (event.getAmount() <= 0 || !(event.getEntity() instanceof ServerPlayer player) || !active(player)) return;
-        if (damageMultiplier(player,event.getSource())==0) {
+        var guard=mitigation(player,event.getSource());
+        if (guard.multiplier()==0 && !event.isCanceled()) {
             event.setCanceled(true);
+            GuardJournal.blocked(player,event.getSource(),guard,event);
         }
     }
     @SubscribeEvent(priority=EventPriority.LOWEST,receiveCanceled=true)
@@ -294,13 +332,29 @@ public final class AdaptationEvents {
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void onHurt(LivingHurtEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || !active(player)) return;
-        double multiplier = damageMultiplier(player,event.getSource());
-        if (multiplier == 0) event.setCanceled(true);
-        else event.setAmount((float)(event.getAmount()*multiplier));
+        if (event.isCanceled()) return;
+        var guard=mitigation(player,event.getSource());
+        float incoming=event.getAmount();
+        if (guard.multiplier()==0) {
+            event.setCanceled(true);
+            if(incoming>0) GuardJournal.blocked(player,event.getSource(),guard,event);
+        } else {
+            event.setAmount((float)(incoming*guard.multiplier()));
+            if(incoming>0) GuardJournal.hurt(player,event,guard);
+        }
     }
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void onDamage(LivingDamageEvent event) {
+        if(event.getEntity() instanceof ServerPlayer player) {
+            GuardJournal.damage(player,event);
+            if (event.getAmount() > 0 && event.getSource().is(DamageTypes.FELL_OUT_OF_WORLD))
+                MetaServer.expose(player, ru.pasha.adaptationwheel.core.MetaMechanic.VOID_FALL);
+        }
         if (event.getAmount() > 0 && event.getEntity() instanceof ServerPlayer player&&!ModAttackCompatibility.directHealthWrite(player)) queue(player,event.getSource(),false,1,event.getAmount());
+    }
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void onHeal(LivingHealEvent event) {
+        if(event.getAmount()>0 && event.getEntity() instanceof ServerPlayer player) GuardJournal.beforeHeal(player);
     }
 
     /** Public for event integration tests; the actual attack callback invokes this same path. */
@@ -354,6 +408,7 @@ public final class AdaptationEvents {
             NegativeEffects.onCompletions(player,completed);
             if (!completed.isEmpty()) {
                 if(AdaptationTimings.healAfterStage()) {
+                    GuardJournal.beforeHeal(player);
                     player.setHealth(player.getMaxHealth());
                     FirstAidCompatibility.healAll(player);
                 }
@@ -362,7 +417,7 @@ public final class AdaptationEvents {
                 for (String key: completed) announceStage(player,key);
                 changed = true;
             }
-        } else if (!state.pending().isEmpty()) { state.clearPending(); changed = true; }
+        } else if (!state.pending().isEmpty()) { state.clearPendingOnDeath(); changed = true; }
         NegativeEffects.maintain(player);
         MobControlCompatibility.maintain(player);
         DarknessLight.update(player);
@@ -370,9 +425,17 @@ public final class AdaptationEvents {
         if ((changed || !state.pending().isEmpty()) && (!batched || player.tickCount%20==0 || state.revision()!=beforeRevision)) save(player);
         if ((!batched&&changed) || player.tickCount%(batched?20:10)==0 || state.revision()!=beforeRevision) WheelNetwork.sync(player);
     }
+    @SubscribeEvent(priority=EventPriority.LOWEST)
+    public static void onJournalTick(TickEvent.ServerTickEvent event) {
+        if(event.phase==TickEvent.Phase.END) {
+            GuardJournal.finishServerTick(event.getServer());
+            NeuralAdvisor.refreshSettings();
+            DeepAttackReview.tick(event.getServer(), event.haveTime());
+        }
+    }
     @SubscribeEvent(priority=EventPriority.LOWEST) public static void onDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            state(player).clearPending(); discardQueuedDamage(player); saveAndSync(player);
+            state(player).clearPendingOnDeath(); discardQueuedDamage(player); saveAndSync(player);
             NegativeEffects.clear(player); DarknessLight.clear(player);
         }
     }
@@ -381,11 +444,12 @@ public final class AdaptationEvents {
             AdaptationState old = event.getOriginal() instanceof ServerPlayer original ? state(original) : loadState(event.getOriginal());
             AdaptationState copy = AdaptationState.restore(old.enabled(),old.snapshots(),old.revision());
             copy.setNightVisionEnabled(old.nightVisionEnabled());
-            if (event.isWasDeath()) copy.clearPending();
+            if (event.isWasDeath()) copy.clearPendingOnDeath();
             STATES.put(replacement,copy);
             if(event.getOriginal() instanceof ServerPlayer original)SmartAttackAnalyzer.copy(original,replacement);
             if(event.getOriginal() instanceof ServerPlayer original)CombatObserver.copy(original,replacement);
-            if (event.getOriginal() instanceof ServerPlayer original) { STATES.remove(original); RECEIVED_DAMAGE.remove(original); }
+            if (event.getOriginal() instanceof ServerPlayer original) { STATES.remove(original); discardQueuedDamage(original); }
+            GuardJournal.forget(replacement);
             save(replacement);
         }
     }
@@ -395,7 +459,7 @@ public final class AdaptationEvents {
     @SubscribeEvent public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             NegativeEffects.clear(player); DarknessLight.clear(player);
-            save(player); STATES.remove(player); RECEIVED_DAMAGE.remove(player);
+            save(player); STATES.remove(player); discardQueuedDamage(player);
             WheelNetwork.forget(player);
             SmartAttackAnalyzer.forget(player);
             CombatObserver.forget(player);
@@ -403,10 +467,10 @@ public final class AdaptationEvents {
         }
     }
     @SubscribeEvent public static void onRespawn(PlayerEvent.PlayerRespawnEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) saveAndSync(player);
+        if (event.getEntity() instanceof ServerPlayer player) { GuardJournal.forget(player); saveAndSync(player); }
     }
     @SubscribeEvent public static void onDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) { DarknessLight.clear(player); saveAndSync(player); }
+        if (event.getEntity() instanceof ServerPlayer player) { GuardJournal.forget(player); DarknessLight.clear(player); saveAndSync(player); }
     }
     @SubscribeEvent public static void onTracking(PlayerEvent.StartTracking event) {
         if (event.getTarget() instanceof ServerPlayer subject && event.getEntity() instanceof ServerPlayer viewer)
@@ -414,12 +478,14 @@ public final class AdaptationEvents {
     }
     @SubscribeEvent public static void onEquipment(LivingEquipmentChangeEvent event) {
         if (event.getSlot() == EquipmentSlot.HEAD && event.getEntity() instanceof ServerPlayer player) {
+            if(!equipped(player)) GuardJournal.forget(player);
             if (event.getTo().is(AdaptationWheel.WHEEL.get())) WheelAdvancements.award(player,WheelAdvancements.WORN);
             saveAndSync(player);
         }
     }
     @SubscribeEvent public static void onCommands(RegisterCommandsEvent event) { AdaptationCommands.register(event.getDispatcher()); }
     @SubscribeEvent public static void onServerStopped(ServerStoppedEvent event) {
+        GuardJournal.clear();
         CombatObserver.clearAll();
         NeuralAdvisor.reset();
         DarknessLight.clearAll(); NegativeEffects.clearAll(); STATES.clear(); RECEIVED_DAMAGE.clear();

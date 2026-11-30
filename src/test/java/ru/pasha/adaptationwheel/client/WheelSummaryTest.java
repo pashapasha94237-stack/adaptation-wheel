@@ -1,5 +1,7 @@
 package ru.pasha.adaptationwheel.client;
 
+import ru.pasha.adaptationwheel.net.GuardHit;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -11,6 +13,7 @@ public final class WheelSummaryTest {
 
     public static void run() {
         journal();
+        guardHits();
         next();
         categories();
         ring();
@@ -45,6 +48,36 @@ public final class WheelSummaryTest {
         check(journal.recent().isEmpty() && journal.observe(true, List.of(seen("a", AdaptationProfile.FIRE, 3)), 0) == 0, "Cleared journal starts a new baseline");
         check(Arrays.equals(WheelJournal.ago(59_999), new long[]{0, 0}) && Arrays.equals(WheelJournal.ago(240_000), new long[]{1, 4})
                 && Arrays.equals(WheelJournal.ago(7_300_000), new long[]{2, 2}), "Ago");
+    }
+
+    private static void guardHits() {
+        WheelJournal journal = new WheelJournal();
+        String source = "damage:minecraft:explosion", mob = "minecraft:ghast", winner = "mob:" + mob;
+        GuardHit blocked = new GuardHit(source, mob, winner, 4, 100, 0, 1);
+        GuardHit partial = new GuardHit(source, mob, winner, 2, 40, 0, 1);
+        GuardHit unknown = new GuardHit(source, mob, winner, 4, 100, -1, 1);
+        GuardHit leak = new GuardHit(source, mob, winner, 4, 100, 0.125f, 1);
+        GuardHit noReduction = new GuardHit(source, mob, "", 0, 0, 0, 1);
+        GuardHit grouped = new GuardHit(source, mob, winner, 4, 100, 0, 2);
+        check(WheelJournal.fullBlock(blocked), "Measured zero and a winning full reduction");
+        for (GuardHit hit : List.of(partial, unknown, leak, noReduction, grouped))
+            check(!WheelJournal.fullBlock(hit), "Must not claim a full block for " + hit);
+        check(WheelJournal.hasReduction(partial) && !WheelJournal.hasReduction(noReduction), "Reduction independent of HP loss");
+        check(WheelJournal.learnedTarget(blocked, key -> true).equals(winner), "Click opens the winning learned row");
+        check(WheelJournal.learnedTarget(blocked, source::equals).equals(source), "Missing winner falls back to learned source");
+        check(WheelJournal.learnedTarget(noReduction, winner::equals).equals(winner), "Learned attacker fallback");
+        check(WheelJournal.learnedTarget(blocked, key -> false).isEmpty(), "No link when nothing learned");
+        check(WheelJournal.learnedTarget(grouped, key -> true).equals(winner), "Grouped contacts can link their shared protection");
+        GuardHit mixed = new GuardHit("damage:adaptationwheel:mixed", mob, "", 0, 0, -1, 2);
+        check(WheelJournal.learnedTarget(mixed, key -> true).isEmpty(), "No individual attribution for mixed contacts");
+        journal.guardHit(blocked);
+        var snapshot = journal.recentHits();
+        for (int i = 0; i < WheelJournal.HIT_LIMIT; i++) journal.guardHit(partial);
+        check(journal.recentHits().size() == WheelJournal.HIT_LIMIT && !journal.recentHits().contains(blocked), "Bounded, repeated hits retained");
+        journal.guardHit(unknown);
+        check(journal.recentHits().get(0).equals(unknown) && snapshot.equals(List.of(blocked)), "Newest first, stable snapshot");
+        journal.clear();
+        check(journal.recentHits().isEmpty(), "A new session starts with no hits");
     }
 
     private static WheelSummary.Item item(String key, AdaptationProfile profile, int group, int stage, float seconds, int reduction, boolean protects) {

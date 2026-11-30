@@ -235,7 +235,17 @@ public final class AdaptationState {
         });
         return List.copyOf(completed);
     }
-    public void clearPending() { entries.values().forEach(p -> { p.work = 0; p.hits = 0; p.running = false;p.activeDuration=0; }); }
+    public void clearPending() { clearPending(false); }
+    public void clearPendingOnDeath() { clearPending(true); }
+    private void clearPending(boolean preserveDeathAdaptations) {
+        entries.forEach((key, p) -> {
+            if (preserveDeathAdaptations && (key.equals(MetaMechanic.VOID_FALL.key) || key.equals(MetaMechanic.KEEP_ITEMS.key))) return;
+            p.work = 0;
+            p.hits = 0;
+            p.running = false;
+            p.activeDuration = 0;
+        });
+    }
     public void reset() { entries.clear(); } // Resets are not completions: do not rotate.
     /** A completion that is not an entry here (the Infinite Void's text): the wheel turns all the same. */
     public void turnOnce() { revision++; }

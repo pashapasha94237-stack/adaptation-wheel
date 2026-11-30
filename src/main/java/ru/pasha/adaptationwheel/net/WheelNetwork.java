@@ -16,22 +16,33 @@ import ru.pasha.adaptationwheel.core.AdaptationProfile;
 import ru.pasha.adaptationwheel.core.StageDurations;
 import ru.pasha.adaptationwheel.core.AdaptationTimings;
 import ru.pasha.adaptationwheel.core.StageProtections;
+import ru.pasha.adaptationwheel.core.MetaMechanic;
 import ru.pasha.adaptationwheel.core.SwordSettings;
 import ru.pasha.adaptationwheel.core.WheelSkin;
 
 public final class WheelNetwork {
     private static final com.google.gson.Gson ANALYSIS_JSON=new com.google.gson.Gson();
-    private static final String PROTOCOL="26";
+    private static final String PROTOCOL="30";
     /** Each player's wheel look, as their client chose it (cosmetic, so the client decides). Server thread only. */
     private static final Map<UUID,WheelSkin> SKINS=new HashMap<>();
     private static final Map<ServerPlayer,SwordSettings.Values> SWORD_SIGNATURES=new WeakHashMap<>();
     private static final Map<ServerPlayer,Integer> CATALOGUE_SIGNATURES=new WeakHashMap<>();
     private static final Map<ServerPlayer,Long> CATALOGUE_REQUESTS=new WeakHashMap<>();
+    private static final Map<ServerPlayer,Long> LAST_GUARD_PULSE=new WeakHashMap<>();
+    private static final int GUARD_PULSE_INTERVAL=10;
     private static long catalogueBatch;
     private static final SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
         new ResourceLocation(AdaptationWheel.MOD_ID,"state"),() -> PROTOCOL,PROTOCOL::equals,PROTOCOL::equals);
     private WheelNetwork() {}
     public static void register() {
+        WorldSettingsNetwork.register(CHANNEL);
+        CHANNEL.messageBuilder(GuardHit.class,12,NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(GuardHit::encode).decoder(GuardHit::decode).consumerMainThread((hit,ctx) -> {
+                DistExecutor.unsafeRunWhenOn(Dist.CLIENT,() -> () -> ClientReceiver.guardHit(hit));
+                ctx.get().setPacketHandled(true);
+            }).add();
+        CHANNEL.messageBuilder(GuardPulse.class,13,NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(GuardPulse::encode).decoder(GuardPulse::decode).consumerMainThread(GuardPulse::handle).add();
         CHANNEL.messageBuilder(ParryPacket.class,11,NetworkDirection.PLAY_TO_CLIENT)
             .encoder(ParryPacket::encode).decoder(ParryPacket::decode).consumerMainThread(ParryPacket::handle).add();
         CHANNEL.messageBuilder(StatePacket.class,0,NetworkDirection.PLAY_TO_CLIENT)
@@ -140,8 +151,13 @@ public final class WheelNetwork {
         return true;
     }
     public static void requestCatalogue() { CHANNEL.sendToServer(new CatalogueRequest()); }
-    public static void forget(ServerPlayer player) { CATALOGUE_SIGNATURES.remove(player);CATALOGUE_REQUESTS.remove(player);SWORD_SIGNATURES.remove(player);SKINS.remove(player.getUUID()); }
-    public static void clearServerState() { CATALOGUE_SIGNATURES.clear();CATALOGUE_REQUESTS.clear();SWORD_SIGNATURES.clear();SKINS.clear(); }
+    public static void refreshWorldSettings() { WorldSettingsNetwork.request(CHANNEL); }
+    public static boolean saveWorldSettings(int id,ru.pasha.adaptationwheel.WheelSettings.Scope scope,
+                                             Map<String,ru.pasha.adaptationwheel.WheelSettings.Change> changes) {
+        return WorldSettingsNetwork.save(CHANNEL,id,scope,changes);
+    }
+    public static void forget(ServerPlayer player) { CATALOGUE_SIGNATURES.remove(player);CATALOGUE_REQUESTS.remove(player);SWORD_SIGNATURES.remove(player);SKINS.remove(player.getUUID());LAST_GUARD_PULSE.remove(player); }
+    public static void clearServerState() { CATALOGUE_SIGNATURES.clear();CATALOGUE_REQUESTS.clear();SWORD_SIGNATURES.clear();SKINS.clear();LAST_GUARD_PULSE.clear(); }
     private static void syncSwordSettings(ServerPlayer player) {
         var values=SwordSettings.current();
         if(values.equals(SWORD_SIGNATURES.get(player)))return;
@@ -185,7 +201,7 @@ public final class WheelNetwork {
             p.enabled(),p.boss(),p.stage(),p.work(),p.hits(),p.running(),state.enabled() && AdaptationEvents.equipped(player)
             && p.enabled() && p.running() && ru.pasha.adaptationwheel.core.AdaptationState.canProgress(p.boss(),p.stage()) && (!p.key().equals(ru.pasha.adaptationwheel.core.AdaptationProfile.DARK_KEY)
             || DarknessLight.isDark(player)),p.category(),p.timings(),AdaptationTimings.hitAccelerationPercent(),
-            ru.pasha.adaptationwheel.core.MetaMechanic.fromKey(p.key())==null?AdaptationTimings.protections():ru.pasha.adaptationwheel.core.MetaMechanic.NO_DAMAGE,falseIfUtility(p.key(),AdaptationTimings.existenceEnabled()),falseIfUtility(p.key(),AdaptationTimings.oneHitKillEnabled())).withAnalysis(SmartAttackAnalyzer.info(player,p)).withCategory(p.manualProfile()==null?null:p.profile(),SmartAttackAnalyzer.fixable(player,p)).withExperience(experience.getOrDefault(p.key(),0))).toList();
+            MetaMechanic.protections(p.key()),falseIfUtility(p.key(),AdaptationTimings.existenceEnabled()),falseIfUtility(p.key(),AdaptationTimings.oneHitKillEnabled())).withAnalysis(SmartAttackAnalyzer.info(player,p)).withCategory(p.manualProfile()==null?null:p.profile(),SmartAttackAnalyzer.fixable(player,p)).withExperience(experience.getOrDefault(p.key(),0))).toList();
         return new StatePacket(player.getId(),state.enabled(),AdaptationEvents.equipped(player),state.nightVisionEnabled(),entries,state.revision(),player.serverLevel().getGameTime());
     }
     private static boolean falseIfUtility(String key,boolean value){return ru.pasha.adaptationwheel.core.MetaMechanic.fromKey(key)==null&&value;}
@@ -314,12 +330,37 @@ public final class WheelNetwork {
         CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> shot),new ParryPacket(shot.getId(),
                 shot.getOwner()==null?-1:shot.getOwner().getId(),shot.position(),shot.getDeltaMovement()));
     }
+    public static void guardHit(ServerPlayer wearer, GuardHit hit) {
+        if (wearer.connection != null)
+            CHANNEL.send(PacketDistributor.PLAYER.with(() -> wearer), hit);
+    }
+
+    public static void guardPulse(ServerPlayer wearer, float dx, float dz) {
+        WheelSkin look = skin(wearer);
+        if (wearer.connection == null || (look != WheelSkin.INFINITE_VOID && look != WheelSkin.MALEVOLENT_SHRINE)) return;
+        long now = wearer.serverLevel().getGameTime();
+        Long last = LAST_GUARD_PULSE.get(wearer);
+        if (last != null && now >= last && now - last < GUARD_PULSE_INTERVAL) return;
+        LAST_GUARD_PULSE.put(wearer, now);
+        CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> wearer), new GuardPulse(wearer.getId(), dx, dz));
+    }
+
+    private record GuardPulse(int id, float dx, float dz) {
+        void encode(FriendlyByteBuf buf) { buf.writeVarInt(id); buf.writeFloat(dx); buf.writeFloat(dz); }
+        static GuardPulse decode(FriendlyByteBuf buf) { return new GuardPulse(buf.readVarInt(), buf.readFloat(), buf.readFloat()); }
+        void handle(Supplier<NetworkEvent.Context> ctx) {
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> ClientReceiver.guardPulse(this));
+            ctx.get().setPacketHandled(true);
+        }
+    }
     private record ParryPacket(int id,int owner,net.minecraft.world.phys.Vec3 point,net.minecraft.world.phys.Vec3 velocity) {
         void encode(FriendlyByteBuf b){b.writeVarInt(id);b.writeInt(owner);b.writeDouble(point.x);b.writeDouble(point.y);b.writeDouble(point.z);b.writeDouble(velocity.x);b.writeDouble(velocity.y);b.writeDouble(velocity.z);}
         static ParryPacket decode(FriendlyByteBuf b){return new ParryPacket(b.readVarInt(),b.readInt(),new net.minecraft.world.phys.Vec3(b.readDouble(),b.readDouble(),b.readDouble()),new net.minecraft.world.phys.Vec3(b.readDouble(),b.readDouble(),b.readDouble()));}
         void handle(Supplier<NetworkEvent.Context> ctx){DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->ClientReceiver.parry(this));ctx.get().setPacketHandled(true);}
     }
     private static final class ClientReceiver {
+        static void guardHit(GuardHit hit) { AdaptationScreen.guardHit(hit); }
+        static void guardPulse(GuardPulse pulse) { ru.pasha.adaptationwheel.client.GuardPulseVisual.receive(pulse.id(), pulse.dx(), pulse.dz()); }
         static void parry(ParryPacket p){ru.pasha.adaptationwheel.client.ClientProjectileParry.accept(p.id,p.owner,p.point,p.velocity);}
         static void accept(StatePacket p) { ClientWheelState.accept(p.entityId,p.enabled,p.equipped,p.nightVision,p.entries,p.revision,p.serverTick); }
         static void open() { AdaptationScreen.open(); }

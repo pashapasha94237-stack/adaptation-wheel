@@ -279,16 +279,18 @@ public final class AdvancementGameTests {
         h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=60)
-    public static void wheelRecipeUnlocksFromGoldPearlOrRecipe(GameTestHelper h) {
+    public static void wheelRecipeUnlocksFromGoldNetherStarOrRecipe(GameTestHelper h) {
         var recipe=id("wheel");
         var gold=player(h,"AdvGold",null,60,true);
         gold.getInventory().add(new ItemStack(Items.DIRT));gold.tick();
         check(h,!done(gold,RECIPE)&&!gold.getRecipeBook().contains(recipe),"Dirt unlocked the wheel recipe");
         gold.getInventory().add(new ItemStack(Items.GOLD_INGOT));gold.tick();
         check(h,done(gold,RECIPE)&&gold.getRecipeBook().contains(recipe),"A gold ingot did not unlock the wheel recipe");
-        var pearl=player(h,"AdvPearl",null,60,true);
-        pearl.getInventory().add(new ItemStack(Items.ENDER_PEARL));pearl.tick();
-        check(h,done(pearl,RECIPE)&&pearl.getRecipeBook().contains(recipe),"An ender pearl did not unlock the wheel recipe");
+        var star=player(h,"AdvNetherStar",null,60,true);
+        star.getInventory().add(new ItemStack(Items.ENDER_PEARL));star.tick();
+        check(h,!done(star,RECIPE)&&!star.getRecipeBook().contains(recipe),"An ender pearl alone unlocked the wheel recipe");
+        star.getInventory().add(new ItemStack(Items.NETHER_STAR));star.tick();
+        check(h,done(star,RECIPE)&&star.getRecipeBook().contains(recipe),"A Nether Star did not unlock the wheel recipe");
         var given=player(h,"AdvGiven",null,60,false);
         given.awardRecipesByKey(new ResourceLocation[]{recipe});
         check(h,done(given,RECIPE),"A recipe given another way did not complete its advancement");

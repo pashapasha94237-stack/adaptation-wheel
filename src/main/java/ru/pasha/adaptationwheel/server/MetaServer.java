@@ -112,6 +112,7 @@ public final class MetaServer {
         if(tag(p).getBoolean("Outside")&&!outside(p))tag(p).putBoolean("Outside",false);
         if(tag(p).getBoolean("Outside") && (!full(p,MetaMechanic.BORDER)||distanceToBorder(p)<-MetaConfig.BORDER_REACH.get()))returnInside(p);
         OutsideServer.playerTick(p);
+        DeathAdaptations.returnItems(p);
         InventoryPressure.returnPocket(p);
         if(!AdaptationEvents.active(p))return;
         if(Math.abs(distanceToBorder(p))<3)expose(p,MetaMechanic.BORDER);

@@ -6,7 +6,7 @@ import net.minecraftforge.fml.event.config.ModConfigEvent;
 import ru.pasha.adaptationwheel.core.*;
 import ru.pasha.adaptationwheel.server.DamageCategories;
 
-/** Standard Forge SERVER config, discovered automatically by Configured. All times are seconds. */
+/** Standard Forge SERVER config edited by the wheel's settings menu. All times are seconds. */
 public final class AdaptationConfig {
     public static final ForgeConfigSpec SPEC;
     public static final Map<AdaptationProfile,List<ForgeConfigSpec.IntValue>> CATEGORIES=new EnumMap<>(AdaptationProfile.class);
@@ -52,7 +52,7 @@ public final class AdaptationConfig {
             .defineListAllowEmpty(List.of("specialMobs"),()->SwordSettings.DEFAULT_SPECIAL_MOBS,SwordSettings::validMobId);
         SWORD_MOB_MULTIPLIERS=b.comment("Optional individual multipliers for selected specialMobs, e.g. minecraft:wither=4.0 and minecraft:warden=6.0.",
             "Only selected mobs receive these overrides. Missing entries inherit cursedSpiritMultiplier. Values range from 0 to 1000.",
-            "In Configured, use the mob picker to edit a multiplier beside each chosen mob without entering IDs.")
+            "Use the mob picker in the wheel's settings to edit a multiplier beside each chosen mob without entering IDs.")
             .translation("config.adaptationwheel.sword_mob_multipliers")
             .defineListAllowEmpty(List.of("mobMultipliers"),List::of,SwordSettings::validMultiplierRule);
         WORLD_SLASH_CUTS_BLOCKS=b.comment("World Slash also cuts the blocks along its plane (no drops). Unbreakable blocks, containers, fluids and protected areas are skipped.",

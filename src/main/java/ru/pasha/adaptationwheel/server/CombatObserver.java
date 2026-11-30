@@ -103,7 +103,11 @@ public final class CombatObserver {
         f.sample(p);
         if(DamageCategories.excluded(source.typeHolder())){f.uncertain=true;return;}
         String key=key(p,source);if(key.isBlank())return;
-        if(source.getEntity()!=null){contacts(p).addLast(new Contact(key,source,p.serverLevel().getGameTime()));}
+        if(source.getEntity()!=null){
+            var recent=contacts(p);
+            if(DeepAttackReview.enabled()&&recent.size()>=128)recent.removeFirst();
+            recent.addLast(new Contact(key,source,p.serverLevel().getGameTime()));
+        }
         if(AdaptationEvents.expectedMultiplier(p,source)==0)f.immune.add(key);else f.uncertain=true;
         var fact=fact(p,key,source,source.is(DamageTypeTags.IS_EXPLOSION)?CombatKnowledge.Kind.EXPLOSION:CombatKnowledge.Kind.IMPACT,null,"");
         knowledge(p).describe(fact);String prediction=knowledge(p).event(fact);warn(p,prediction);
@@ -132,8 +136,18 @@ public final class CombatObserver {
         String key=NegativeEffects.key(event.getEffectInstance().getEffect());observed(p,owner,key,CombatKnowledge.Kind.DEBUFF,key.substring(7));
         if(owner==null||!AdaptationEvents.active(p)||!AdaptationTimings.analysisEnabled())return;
         List<Contact> matching=new ArrayList<>();Set<String> keys=new HashSet<>();
+        long now=p.serverLevel().getGameTime();
+        String lateKey=null;boolean ambiguous=false;
         for(Contact contact:contacts(p))if(owner.getUUID().equals(contact.actor)
-                &&(!(direct instanceof Projectile)||direct.getUUID().equals(contact.direct))){matching.add(contact);keys.add(contact.key);}
+                &&(!(direct instanceof Projectile)||direct.getUUID().equals(contact.direct))){
+            if(now-contact.tick<=5){matching.add(contact);keys.add(contact.key);}
+            if(direct instanceof Projectile){
+                if(lateKey==null)lateKey=contact.key;
+                else if(!lateKey.equals(contact.key))ambiguous=true;
+            }
+        }
+        if(lateKey!=null&&!ambiguous&&DeepAttackReview.enabled())
+            DeepAttackReview.effect(p,lateKey,direct.getUUID(),DeepAttackReview.effectProfile(event.getEffectInstance().getEffect()));
         // Two overlapping abilities from the same caster are ambiguous unless the
         // actual projectile identifies the cause. Never rewrite an arbitrary last hit.
         if(keys.size()!=1)return;
@@ -143,10 +157,13 @@ public final class CombatObserver {
     }
     private static Deque<Contact> contacts(ServerPlayer p){
         Deque<Contact> contacts=CONTACTS.computeIfAbsent(p,ignored->new ArrayDeque<>());long now=p.serverLevel().getGameTime();
-        contacts.removeIf(c->now<c.tick||now-c.tick>5||c.source.getEntity().level()!=p.level());return contacts;
+        boolean deep=DeepAttackReview.enabled();
+        contacts.removeIf(c->now<c.tick||now-c.tick>(deep&&c.source.getDirectEntity() instanceof Projectile?DeepAttackReview.EVIDENCE_TICKS:5)
+                ||c.source.getEntity().level()!=p.level());return contacts;
     }
     private static String attributedEffects(ServerPlayer p,String key,DamageSource source){
-        var effects=new TreeSet<String>();for(Contact c:contacts(p))if(c.key.equals(key)
+        long now=p.serverLevel().getGameTime();
+        var effects=new TreeSet<String>();for(Contact c:contacts(p))if(now-c.tick<=5&&c.key.equals(key)
                 &&(source==null||source.getEntity()!=null&&source.getEntity().getUUID().equals(c.actor))
                 &&(source==null||source.getDirectEntity()==null||source.getDirectEntity().getUUID().equals(c.direct)))effects.addAll(c.effects);
         return effects.stream().limit(6).reduce((a,b)->a+","+b).orElse("");

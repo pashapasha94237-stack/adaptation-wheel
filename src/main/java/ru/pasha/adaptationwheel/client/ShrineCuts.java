@@ -310,6 +310,44 @@ public final class ShrineCuts {
 
     // ------------------------------------------------------------------ drawing
 
+    /** A single guard slash at the actual model's outer rim, before the wheel turn is applied. */
+    static void guardRim(Player player, Matrix4f head, MultiBufferSource buffers, float partial) {
+        GuardPulseVisual.Pulse pulse = GuardPulseVisual.shrinePulse(player);
+        if (pulse == null) return;
+        double age = (player.tickCount + (double) partial - pulse.start()) / 20;
+        ShrineCutPlan.Shape shape = ShrineCutPlan.shape(age);
+        if (shape == null || CutRibbon.shadowPass()) return;
+        var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        if (player.position().distanceToSqr(camera.getPosition()) > SOURCE_RANGE * SOURCE_RANGE) return;
+
+        // World direction in view space, then projected onto the model's two rim axes.
+        // This keeps the hit on the source side through body yaw, crouching and camera turns.
+        Vector3f source = new Vector3f((float) pulse.dx(), 0, (float) pulse.dz());
+        Vector3f view = new Vector3f(-source.dot(camera.getLeftVector()), source.dot(camera.getUpVector()),
+                -source.dot(camera.getLookVector()));
+        Vector3f xAxis = head.transformDirection(1, 0, 0, new Vector3f());
+        Vector3f zAxis = head.transformDirection(0, 0, 1, new Vector3f());
+        double x = view.dot(xAxis), z = view.dot(zAxis), length = Math.hypot(x, z);
+        boolean directional = length > 1e-5;
+        // With no horizontal source, a level nick at the front lip of the model.
+        float rx = directional ? (float) (x / length) : 0;
+        float rz = directional ? (float) (z / length) : -1;
+        float radius = 16.5F / 16; // outer slash ring in malevolent_shrine.json
+        float mount = SkinRenderer.mountY(WheelSkin.MALEVOLENT_SHRINE) / 16;
+        Vector3f centre = head.transformPosition(radius * rx, mount - 0.08F, radius * rz, new Vector3f());
+        if (centre.lengthSquared() < ShrineCutPlan.NEAR_EYES * ShrineCutPlan.NEAR_EYES) return;
+        Vector3f along = head.transformDirection(-rz * 0.74F, directional ? -0.32F : 0, rx * 0.74F, new Vector3f());
+        Vector3f side = along.cross(centre, new Vector3f());
+        if (side.lengthSquared() < 1e-10F) return;
+        side.normalize();
+        Vector3f start = new Vector3f(centre).fma(-0.5F, along);
+        // Coordinates are already in view space, like the model's own slash light.
+        blade(buffers.getBuffer(CutRibbon.type()), VIEW_SPACE, start.x, start.y, start.z, along.x, along.y, along.z,
+                side.x, side.y, side.z, 0.04, shape, 0.75);
+    }
+
+    private static final Matrix4f VIEW_SPACE = new Matrix4f();
+
     @SubscribeEvent
     public static void render(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || CUTS.isEmpty() || !enabled() || CutRibbon.shadowPass()) return;
@@ -365,18 +403,23 @@ public final class ShrineCuts {
             }
             if (shape != null) {
                 double thin = block ? ShrineCutPlan.ON_BLOCK : 1;
-                path(ax, ay, az, dx, dy, dz, sx, sy, sz, cut.sag, shape.tail(), p, ShrineCutPlan.FRINGE * thin * ShrineCutPlan.HALO);
-                CutRibbon.light(out, m, ShrineCutPlan.heatRgb(shape.heat()), (float) shape.glow());
-                path(ax, ay, az, dx, dy, dz, sx, sy, sz, cut.sag, shape.tail(), p, ShrineCutPlan.FRINGE * thin * shape.fringe());
-                CutRibbon.solid(out, m, 0xFF2A2A, 1);
-                path(ax, ay, az, dx, dy, dz, sx, sy, sz, cut.sag, shape.tail(), p, ShrineCutPlan.CORE * thin * shape.core());
-                CutRibbon.solid(out, m, 0xFFFFFF, 1);
+                blade(out, m, ax, ay, az, dx, dy, dz, sx, sy, sz, cut.sag, shape, thin);
             }
             if (cut.first && age < ShrineCutPlan.GLINT) glint(out, m, left, up, cut.cx + ox, cut.cy + oy, cut.cz + oz, 1 - age / ShrineCutPlan.GLINT);
             if (block) chips(out, m, left, up, cut, ox, oy, oz, age);
             else drops(out, m, cut, ox, oy, oz, age);
         }
         buffers.endBatch(CutRibbon.type());
+    }
+
+    private static void blade(VertexConsumer out, Matrix4f m, double ax, double ay, double az, double dx, double dy, double dz,
+                              double sx, double sy, double sz, double sag, ShrineCutPlan.Shape shape, double thin) {
+        path(ax, ay, az, dx, dy, dz, sx, sy, sz, sag, shape.tail(), shape.progress(), ShrineCutPlan.FRINGE * thin * ShrineCutPlan.HALO);
+        CutRibbon.light(out, m, ShrineCutPlan.heatRgb(shape.heat()), (float) shape.glow());
+        path(ax, ay, az, dx, dy, dz, sx, sy, sz, sag, shape.tail(), shape.progress(), ShrineCutPlan.FRINGE * thin * shape.fringe());
+        CutRibbon.solid(out, m, 0xFF2A2A, 1);
+        path(ax, ay, az, dx, dy, dz, sx, sy, sz, sag, shape.tail(), shape.progress(), ShrineCutPlan.CORE * thin * shape.core());
+        CutRibbon.solid(out, m, 0xFFFFFF, 1);
     }
 
     /**

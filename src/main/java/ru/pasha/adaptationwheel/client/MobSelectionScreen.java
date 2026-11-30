@@ -1,6 +1,7 @@
 package ru.pasha.adaptationwheel.client;
 
 import java.util.*;
+import java.util.function.BiConsumer;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.gui.GuiGraphics;
@@ -15,10 +16,11 @@ import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import ru.pasha.adaptationwheel.core.MobSelectionModel;
 import ru.pasha.adaptationwheel.integration.ConfiguredMobSelectionAccess;
 
-/** Replaces only Configured's specialMobs editor. Done stages its holder; Configured's Save commits it. */
+/** The sword's mob picker stages a selection in the screen that opened it. */
 public final class MobSelectionScreen extends Screen {
     private final Screen parent;
-    private final ConfiguredMobSelectionAccess.Session session;
+    private final BiConsumer<List<String>, Map<String,Double>> save;
+    private final double defaultMultiplier;
     private final MobSelectionModel model;
     private final List<Button> buttons=new ArrayList<>();
     private final List<EditBox> multipliers=new ArrayList<>();
@@ -30,8 +32,14 @@ public final class MobSelectionScreen extends Screen {
     private boolean selectedOnly,saveFailed,updating;
     private String query="";
     public MobSelectionScreen(ConfiguredMobSelectionAccess.Session session) {
+        this((Screen)session.parent(),session.initial(),session.initialMultipliers(),session.defaultMultiplier(),session::stage);
+    }
+    MobSelectionScreen(Screen parent,List<String> selected,Map<String,Double> overrides,double defaultMultiplier,
+                       BiConsumer<List<String>, Map<String,Double>> save) {
         super(Component.translatable("gui.adaptationwheel.mob_picker.title"));
-        this.session=session;this.parent=(Screen)session.parent();
+        this.save=save;
+        this.parent=parent;
+        this.defaultMultiplier=defaultMultiplier;
         List<MobSelectionModel.Entry> entries=new ArrayList<>();
         for(EntityType<?> type:BuiltInRegistries.ENTITY_TYPE) {
             if(type==EntityType.PLAYER || type==EntityType.ARMOR_STAND || !DefaultAttributes.hasSupplier(type))continue;
@@ -39,7 +47,7 @@ public final class MobSelectionScreen extends Screen {
             String name=I18n.exists(type.getDescriptionId())?Component.translatable(type.getDescriptionId()).getString():id.substring(id.indexOf(':')+1).replace('_',' ');
             entries.add(new MobSelectionModel.Entry(id,name,true));
         }
-        model=new MobSelectionModel(entries,session.initial(),session.initialMultipliers());
+        model=new MobSelectionModel(entries,selected,overrides);
     }
     @Override protected void init() {
         buttons.clear();multipliers.clear();rowIds.clear();panelWidth=Math.min(620,width-24);left=(width-panelWidth)/2;footer=height-78;
@@ -57,8 +65,8 @@ public final class MobSelectionScreen extends Screen {
                 .bounds(left+8,86+i*26,panelWidth-104,22).build()));
             rowIds.add(null);
             EditBox input=addRenderableWidget(new EditBox(font,left+panelWidth-80,86+i*26,72,22,Component.translatable("gui.adaptationwheel.mob_picker.multiplier")));
-            input.setMaxLength(32);input.setHint(Component.literal(String.format(Locale.ROOT,"%.2f",session.defaultMultiplier())));
-            input.setTooltip(Tooltip.create(Component.translatable("gui.adaptationwheel.mob_picker.multiplier_hint",String.format(Locale.ROOT,"%.2f",session.defaultMultiplier()))));
+            input.setMaxLength(32);input.setHint(Component.literal(String.format(Locale.ROOT,"%.2f",defaultMultiplier)));
+            input.setTooltip(Tooltip.create(Component.translatable("gui.adaptationwheel.mob_picker.multiplier_hint",String.format(Locale.ROOT,"%.2f",defaultMultiplier))));
             input.setResponder(text->{
                 if(updating || rowIds.get(row)==null)return;
                 String id=rowIds.get(row);model.setMultiplierInput(id,text);input.setTextColor(model.validMultiplierInput(id)?0xFFE6E6E6:0xFFFF7777);
@@ -69,8 +77,8 @@ public final class MobSelectionScreen extends Screen {
         previous=addRenderableWidget(Button.builder(Component.literal("<"),b->{page--;refresh();}).bounds(left+8,footer,36,20).build());
         next=addRenderableWidget(Button.builder(Component.literal(">"),b->{page++;refresh();}).bounds(left+panelWidth-44,footer,36,20).build());
         done=addRenderableWidget(Button.builder(Component.translatable("gui.done"),b->{
-            try{session.stage(model.selection(),model.multipliers());minecraft.setScreen(parent);}
-            catch(RuntimeException failure){saveFailed=true;LogUtils.getLogger().error("Could not stage mob selection in Configured",failure);}
+            try{save.accept(model.selection(),model.multipliers());minecraft.setScreen(parent);}
+            catch(RuntimeException failure){saveFailed=true;LogUtils.getLogger().error("Could not stage the sword's mob selection",failure);}
         }).bounds(width/2-104,height-26,100,20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.cancel"),b->onClose()).bounds(width/2+4,height-26,100,20).build());
         refresh();

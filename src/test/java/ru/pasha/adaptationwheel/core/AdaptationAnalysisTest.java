@@ -60,12 +60,17 @@ public final class AdaptationAnalysisTest {
         check(first.profile()==AdaptationProfile.FIRE&&first.reason().equals("registry.fire"),"The first hit describes the creature");
         var tied=follow(first,ghast,blast,6,6);
         check(tied.profile()==AdaptationProfile.FIRE&&tied.reason().equals("species.main")&&tied.confidence()==50,"A tie does not hand the row to the latest hit");
+        var reversed=follow(analyze(ghast,blast,6,20,false),ghast,ball,6,6);
+        check(reversed.profile()==tied.profile() && reversed.confidence()==tied.confidence() && reversed.reason().equals(tied.reason()),
+                "The same mixed history gives the same species verdict in either hit order");
+        var threeKinds=follow(tied,ghast,Set.of(SOURCE_CHECKED,REGISTRY_PHYSICAL),6,6);
+        check(threeKinds.confidence()==33 && threeKinds.reason().equals("species.main"),"Three equally frequent attacks each account for a third of the hits");
         var again=follow(tied,ghast,ball,6,6);
-        check(again.profile()==AdaptationProfile.FIRE&&again.reason().equals("registry.fire"),"A hit of the main kind keeps its exact fact");
+        check(again.profile()==AdaptationProfile.FIRE&&again.reason().equals("species.main")&&again.confidence()==66,"Two fire hits in three describe the species");
         var side=follow(again,ghast,blast,6,6);
         check(side.profile()==AdaptationProfile.FIRE&&side.memory().votes().get(AdaptationProfile.EXPLOSION)==2,"Every other hit is still counted");
         var moved=side;for(int i=0;i<3;i++)moved=follow(moved,ghast,blast,6,6);
-        check(moved.profile()==AdaptationProfile.EXPLOSION&&moved.reason().equals("registry.explosion"),"A creature that mostly explodes is shown as an explosion");
+        check(moved.profile()==AdaptationProfile.EXPLOSION&&moved.reason().equals("species.main")&&moved.confidence()==71,"Five explosions in seven hits take the lead");
         var rare=follow(moved,ghast,ball,6,6);
         check(rare.profile()==AdaptationProfile.EXPLOSION&&rare.reason().equals("species.main")&&rare.confidence()>=50&&rare.confidence()<=90,"A rare attack stays a guess about the creature, never above the facts");
         var empty=follow(rare,ghast,ball,0,0);

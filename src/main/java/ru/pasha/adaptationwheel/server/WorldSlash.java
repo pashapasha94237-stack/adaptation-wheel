@@ -2,6 +2,7 @@ package ru.pasha.adaptationwheel.server;
 
 import java.util.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -25,6 +26,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraft.world.item.ItemStack;
@@ -34,7 +36,7 @@ import ru.pasha.adaptationwheel.core.SlashPlane;
 import ru.pasha.adaptationwheel.item.ExterminationSwordItem;
 
 /**
- * Instant server-side cut along a huge diagonal plane: it passes through walls and hits every
+ * Instant server-side cut along a horizontal plane: it passes through walls and hits every
  * creature the plane crosses. The visible tear travels outward over a few ticks; blocks are cut
  * only when the server option allows it. Infinity bypass exists only inside this attack's damage callback.
  */
@@ -158,11 +160,12 @@ public final class WorldSlash {
             int row=(int)Math.round(Math.max(1,from)*2);
             for(double d=row/2.0;d<to;d+=.5,row++){
                 boolean draw=d>=4&&row%2==0;
+                if(!draw&&(!t.cutBlocks||caster==null||t.cut[0]>=MAX_CUT_BLOCKS))continue;
                 int n=0;
                 for(double s=-SPAN;s<=SPAN;s+=.35,n++){
                     double[] p=t.plane.point(d,s);
-                    BlockPos pos=BlockPos.containing(p[0],p[1],p[2]);BlockState state=t.level.getBlockState(pos);
-                    boolean solid=!state.isAir();
+                    BlockPos pos=BlockPos.containing(p[0],p[1],p[2]);BlockState state=loadedBlock(t.level,pos);
+                    boolean solid=state!=null&&!state.isAir();
                     if(solid&&t.cutBlocks&&caster!=null&&t.cut[0]<MAX_CUT_BLOCKS&&cuttable(t.level,pos,state,caster)){
                         t.level.setBlock(pos,Blocks.AIR.defaultBlockState(),3);t.cut[0]++;
                     }
@@ -176,6 +179,17 @@ public final class WorldSlash {
             }
         }
     }
+    private static BlockState loadedBlock(ServerLevel level,BlockPos pos){
+        if(level.isOutsideBuildHeight(pos))return null;
+        var chunk=level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getZ()));
+        return chunk==null?null:chunk.getBlockState(pos);
+    }
+
+    @SubscribeEvent public static void stopped(ServerStoppedEvent event){
+        TRAVELLING.removeIf(travel->travel.level.getServer()==event.getServer());
+    }
+
     private static boolean cuttable(ServerLevel level,BlockPos pos,BlockState state,ServerPlayer caster){
         if(state.getDestroySpeed(level,pos)<0||state.hasBlockEntity()||!state.getFluidState().isEmpty())return false;
         if(!level.mayInteract(caster,pos))return false;

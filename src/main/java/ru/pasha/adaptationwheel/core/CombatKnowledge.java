@@ -5,7 +5,8 @@ import java.util.*;
 
 /** Observations and empirical transitions. Never stores entities or invents immunity. */
 public final class CombatKnowledge {
-    private static final Set<String> ADVISORS=Set.of("local","online","fallback","pending");
+    private static final Set<String> ADVISORS=Set.of("local","online","fallback","pending",
+            "deep_wait","deep_cpu","deep_model","deep_uncertain");
     public enum Kind { WINDUP, PROJECTILE, IMPACT, EXPLOSION, DEBUFF }
     public record Fact(String key,String actor,String owner,String direct,String damage,String effects,
                        String range,String phase,Kind kind,long tick) {
