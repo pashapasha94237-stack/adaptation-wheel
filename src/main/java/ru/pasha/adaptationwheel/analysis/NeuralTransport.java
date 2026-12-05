@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -14,6 +15,7 @@ import ru.pasha.adaptationwheel.core.*;
 
 /** OpenAI-compatible non-streaming HTTP adapter; never runs on Minecraft's game thread. */
 public final class NeuralTransport {
+    public static final int MAX_LOCAL_TIMEOUT_SECONDS = 45;
     private final HttpClient client;
     private final boolean localOnly;
     public NeuralTransport() { this(false); }
@@ -51,8 +53,19 @@ public final class NeuralTransport {
     }
 
     public boolean confirms(String address,String model,String apiKey,String projectile,AdaptationProfile candidate,int timeoutSeconds)throws Exception{
+        var body = localReview(model, projectile, candidate, timeoutSeconds);
+        return confirmed(completion(localEndpoint(address), apiKey, body, timeoutSeconds));
+    }
+
+    public boolean confirms(Path socket,String model,String apiKey,String projectile,AdaptationProfile candidate,int timeoutSeconds)throws Exception{
+        var body = localReview(model, projectile, candidate, timeoutSeconds);
+        var response = SandboxModelHttp.complete(socket, apiKey, body.toString().getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(timeoutSeconds));
+        return confirmed(answer(response));
+    }
+
+    private JsonObject localReview(String model,String projectile,AdaptationProfile candidate,int timeoutSeconds) {
         if(!localOnly||!model.matches("[A-Za-z0-9._:/-]{1,128}")||projectile.length()>128||candidate==null
-                ||timeoutSeconds<1||timeoutSeconds>20)throw new IllegalArgumentException("Invalid local review");
+                ||timeoutSeconds<1||timeoutSeconds>MAX_LOCAL_TIMEOUT_SECONDS)throw new IllegalArgumentException("Invalid local review");
         JsonObject body=new JsonObject();body.addProperty("model",model);body.addProperty("stream",false);body.addProperty("max_completion_tokens",40);
         JsonArray messages=new JsonArray();JsonObject system=new JsonObject();system.addProperty("role","system");
         system.addProperty("content", """
@@ -77,7 +90,10 @@ public final class NeuralTransport {
                   "properties":{"confirmed":{"type":"boolean"}}
                 }}}
                 """).getAsJsonObject();body.add("response_format",format);
-        String answer=completion(localEndpoint(address),apiKey,body,timeoutSeconds);
+        return body;
+    }
+
+    private static boolean confirmed(String answer) throws IOException {
         if(answer.length()>512)throw new IOException("Oversized local confirmation");
         var object=JsonParser.parseString(answer).getAsJsonObject();
         if(!object.keySet().equals(Set.of("confirmed"))||!object.get("confirmed").isJsonPrimitive()
@@ -91,7 +107,11 @@ public final class NeuralTransport {
         var future=client.sendAsync(builder.POST(HttpRequest.BodyPublishers.ofString(body.toString(),StandardCharsets.UTF_8)).build(),response->new LimitedBody());
         HttpResponse<byte[]> response;try{response=future.get(timeoutSeconds,TimeUnit.SECONDS);}catch(TimeoutException|InterruptedException timeout){future.cancel(true);if(timeout instanceof InterruptedException)Thread.currentThread().interrupt();throw timeout;}
         if(response.statusCode()!=200)throw new IOException("Neural service HTTP status "+response.statusCode());
-        var result=JsonParser.parseString(new String(response.body(),StandardCharsets.UTF_8)).getAsJsonObject();JsonArray choices=result.getAsJsonArray("choices");if(choices==null||choices.size()!=1)throw new IOException("Missing completion");
+        return answer(response.body());
+    }
+
+    private static String answer(byte[] body)throws IOException{
+        var result=JsonParser.parseString(new String(body,StandardCharsets.UTF_8)).getAsJsonObject();JsonArray choices=result.getAsJsonArray("choices");if(choices==null||choices.size()!=1)throw new IOException("Missing completion");
         JsonObject choice=choices.get(0).getAsJsonObject();if(!"stop".equals(choice.get("finish_reason").getAsString()))throw new IOException("Incomplete completion");
         JsonObject message=choice.getAsJsonObject("message");if(message.has("refusal")&&!message.get("refusal").isJsonNull())throw new IOException("Refused completion");return message.get("content").getAsString();
     }

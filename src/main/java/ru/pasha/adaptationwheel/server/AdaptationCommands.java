@@ -122,7 +122,13 @@ public final class AdaptationCommands {
     // ---- the player's own wheel, or (operators) another player's -------------------------------------------------
 
     private static int menu(CommandSourceStack source) throws CommandSyntaxException {
-        WheelNetwork.openMenu(source.getPlayerOrException()); return 1;
+        ServerPlayer player=source.getPlayerOrException();
+        if (!ru.pasha.adaptationwheel.item.WheelItem.canOpenMenu(player)) {
+            source.sendFailure(Component.translatable("message.adaptationwheel.menu_requires_wheel"));
+            return 0;
+        }
+        WheelNetwork.openMenu(player);
+        return 1;
     }
     private static int toggle(CommandSourceStack source,Collection<ServerPlayer> players,boolean enabled) {
         Component message=Component.translatable(enabled ? "message.adaptationwheel.enabled" : "message.adaptationwheel.disabled");

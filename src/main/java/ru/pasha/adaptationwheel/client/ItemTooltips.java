@@ -22,6 +22,9 @@ public final class ItemTooltips {
         lines.add((ClientEvents.MENU.isUnbound() ? Component.translatable("item.adaptationwheel.wheel.tooltip.keys_unbound")
                 : Component.translatable("item.adaptationwheel.wheel.tooltip.keys", ClientEvents.MENU.getTranslatedKeyMessage()))
                 .withStyle(ChatFormatting.DARK_GRAY));
+        if (state != null && !state.enabled()) {
+            lines.add(Component.translatable("item.adaptationwheel.wheel.tooltip.disabled").withStyle(ChatFormatting.YELLOW));
+        }
     }
 
     public static boolean shiftDown() {

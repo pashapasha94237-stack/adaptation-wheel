@@ -23,6 +23,8 @@ public final class NeuralTransportTest {
             check(exchange.getRequestHeaders().getFirst("Authorization")==null,"Local model was sent a credential");
             var text=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8);
             check(!text.contains("localConfidence")&&!text.contains("stepSeconds")&&text.contains("frost_bolt"),"Local review includes facts outside the clue");
+            check(!text.contains("\"tools\"")&&!text.contains("\"tool_choice\"")&&!text.contains("fixture:frost_bolt"),
+                    "Local review must not request tools or include the projectile namespace");
             byte[] bytes=completion("{\"confirmed\":true}").getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();
         });

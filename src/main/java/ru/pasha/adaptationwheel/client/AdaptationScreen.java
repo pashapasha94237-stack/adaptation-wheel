@@ -5,6 +5,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
@@ -16,6 +17,7 @@ import ru.pasha.adaptationwheel.AdaptationWheel;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
 import ru.pasha.adaptationwheel.core.MetaMechanic;
 import ru.pasha.adaptationwheel.core.StageProtections;
+import ru.pasha.adaptationwheel.item.WheelItem;
 import ru.pasha.adaptationwheel.net.AnalysisInfo;
 import ru.pasha.adaptationwheel.net.CatalogueEntry;
 import ru.pasha.adaptationwheel.net.GuardHit;
@@ -115,13 +117,20 @@ public final class AdaptationScreen extends Screen {
 
     public AdaptationScreen() { super(Component.translatable("gui.adaptationwheel.menu")); }
 
+    static boolean canOpen(Minecraft minecraft) {
+        return minecraft.player != null && WheelItem.canOpenMenu(minecraft.player);
+    }
+
     public static void open() {
+        var minecraft = Minecraft.getInstance();
+        if (!canOpen(minecraft)) return;
         WheelNetwork.requestCatalogue();
-        Minecraft.getInstance().setScreen(new AdaptationScreen());
+        minecraft.setScreen(new AdaptationScreen());
     }
 
     public static void openFpsDetails() {
         var mc=Minecraft.getInstance();
+        if (!canOpen(mc)) return;
         var screen=new AdaptationScreen();
         screen.selectedKey=FpsAdaptation.KEY;
         screen.catalogue=FpsAdaptation.entry()==null;
@@ -262,15 +271,20 @@ public final class AdaptationScreen extends Screen {
                     ClientWheelState.State state = state();
                     if (state != null) WheelNetwork.setEnabled("", !state.enabled());
                 }));
+        help(global, "gui.adaptationwheel.switch.adaptation.tooltip");
         vision = addRenderableWidget(new Switch(x + MenuLayout.GLOBAL_WIDTH + 6, layout.controlsY, MenuLayout.VISION_WIDTH, Component.translatable("gui.adaptationwheel.switch.vision"),
                 () -> state() != null && state().nightVision(), button -> {
                     ClientWheelState.State state = state();
                     if (state != null && state.nightVisionUnlocked()) WheelNetwork.setEnabled("@nightvision", !state.nightVision());
                 }));
+        help(vision, "gui.adaptationwheel.switch.vision.tooltip");
         int tab = MenuLayout.TAB_WIDTH;
         mine = addRenderableWidget(new Tab(layout.tabX, layout.tabY, tab, 16, Component.translatable("gui.adaptationwheel.tab.mine"), button -> showCatalogue(false)));
         all = addRenderableWidget(new Tab(layout.tabX + tab + 4, layout.tabY, tab, 16, Component.translatable("gui.adaptationwheel.tab.all"), button -> showCatalogue(true)));
         categoryButton = addRenderableWidget(new Flat(layout.categoryX, layout.categoryY, layout.categoryWidth, 18, Component.empty(), button -> picking = !picking));
+        help(mine, "gui.adaptationwheel.tab.mine.tooltip");
+        help(all, "gui.adaptationwheel.tab.all.tooltip");
+        help(categoryButton, "gui.adaptationwheel.choose_category.tooltip");
         search = new EditBox(font, layout.searchX + 5, layout.searchY + 5, layout.searchWidth - 10, 10, Component.translatable("gui.adaptationwheel.search"));
         search.setBordered(false);
         search.setMaxLength(100);
@@ -279,22 +293,28 @@ public final class AdaptationScreen extends Screen {
                 .withStyle(s -> s.withColor(FAINT)));
         search.setValue(query);
         search.setResponder(value -> { query = value; scroll = 0; refreshEntries(); });
+        help(search, "gui.adaptationwheel.search.tooltip");
         addRenderableWidget(search);
         addRenderableWidget(new IconButton(layout.closeX, layout.closeY, IconButton.CLOSE, Component.translatable("gui.adaptationwheel.close"), button -> onClose()));
         learning = addRenderableWidget(new Flat(layout.right - 86, layout.statusY - 1, 76, 12,
                 Component.translatable("learning.adaptationwheel.open"), button -> minecraft.setScreen(new LearningScreen(this))));
-        learning.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("learning.adaptationwheel.open.hint")));
+        help(learning, "learning.adaptationwheel.open.hint");
         look = addRenderableWidget(new Flat(layout.right - 86 - 4 - 60, layout.statusY - 1, 60, 12,
                 Component.translatable("skin.adaptationwheel.open"), button -> minecraft.setScreen(new WheelSkinScreen(this, null))));
-        look.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("skin.adaptationwheel.open.hint")));
-        addRenderableWidget(new Flat(look.getX() - 82, layout.statusY - 1, 78, 12,
+        help(look, "skin.adaptationwheel.open.hint");
+        var options = addRenderableWidget(new Flat(look.getX() - 82, layout.statusY - 1, 78, 12,
                 Component.translatable("gui.adaptationwheel.options.open"), button -> minecraft.setScreen(new WheelSettingsScreen(this))));
+        help(options, "gui.adaptationwheel.options.open.tooltip");
         detail =layout.split ? new DetailView(this::addRenderableWidget, layout.detailLeft, layout.detailTop,
                 layout.detailRight, layout.detailBottom, selectedKey, null) : null;
         summaryView = layout.split ? new SummaryView(this::addRenderableWidget, layout.detailLeft, layout.detailTop, layout.detailRight, layout.detailBottom, layout.compact, true) : null;
         filteredSource = null;
         tick();
         reveal(selectedIndex());
+    }
+
+    private static void help(AbstractWidget widget, String key) {
+        widget.setTooltip(Tooltip.create(Component.translatable(key)));
     }
 
     private void showCatalogue(boolean showCatalogue) {
@@ -573,8 +593,15 @@ public final class AdaptationScreen extends Screen {
         renderBanner(g, state);
         renderSummaryRow(g, state, items, onSummaryRow(x, y));
         renderList(g, state, x, y, partialTick);
-        if (summarySelected() && summaryView != null) summaryView.render(g, x, y, state, items);
-        else if (detail != null) detail.render(g, x, y, partialTick);
+        if (summarySelected() && summaryView != null) {
+            summaryView.render(g, x, y, state, items);
+            if (summaryView.counterAt(x, y) >= 0)
+                setTooltipForNextRenderPass(Component.translatable("gui.adaptationwheel.summary.counter.tooltip"));
+        } else if (detail != null) {
+            detail.render(g, x, y, partialTick);
+            Component help = detail.hoverHelp(x, y);
+            if (help != null) setTooltipForNextRenderPass(help);
+        }
         renderStatus(g, x, y);
         if (picking) renderCategories(g, mouseX, mouseY);
         if (fixing()) detail.renderPicker(g);
@@ -1094,6 +1121,7 @@ public final class AdaptationScreen extends Screen {
                 if (FpsAdaptation.KEY.equals(this.key)) FpsAdaptation.setEnabled(!FpsAdaptation.enabled());
                 else if (entry != null && entry.learned() != null) toggleEntry(this.key, !entry.learned().enabled());
             });
+            help(toggle, "gui.adaptationwheel.switch.entry.tooltip");
             utility = new Flat(x1 - 170, y0 + 18, 170, 16, Component.empty(), button -> {
                 var m = MetaMechanic.fromKey(this.key);
                 if (m == MetaMechanic.POCKET) { MetaNetwork.action("compact"); Minecraft.getInstance().setScreen(null); }
@@ -1122,9 +1150,19 @@ public final class AdaptationScreen extends Screen {
         /** A click on the folded block's header opens or closes it. */
         boolean click(double x, double y) {
             if (onFix(x, y)) { fix(); return true; }
-            if (settingsY < 0 || x < x0 || x >= x1 || y < settingsY || y >= settingsY + 16 || y < contentTop || y >= y1) return false;
+            if (!onSettings(x, y)) return false;
             settingsOpen = !settingsOpen;
             return true;
+        }
+
+        private boolean onSettings(double x, double y) {
+            return settingsY >= 0 && x >= x0 && x < x1 && y >= settingsY && y < settingsY + 16 && y >= contentTop && y < y1;
+        }
+
+        private Component hoverHelp(double x, double y) {
+            if (onFix(x, y)) return Component.translatable(entry().learned().manual()
+                    ? "gui.adaptationwheel.category.restore.tooltip" : "gui.adaptationwheel.category.fix.tooltip");
+            return onSettings(x, y) ? Component.translatable("gui.adaptationwheel.section.settings.tooltip") : null;
         }
 
         private boolean onFix(double x, double y) {
@@ -1203,9 +1241,13 @@ public final class AdaptationScreen extends Screen {
             utility.visible = mechanic == MetaMechanic.POCKET && MetaClient.active(mechanic) && MetaClient.stage(mechanic) >= 2
                     || mechanic == MetaMechanic.BORDER && MetaClient.full(mechanic);
             if (utility.visible) {
-                Component text = Component.translatable(mechanic == MetaMechanic.BORDER ? "meta.adaptationwheel.border.cross" : "meta.adaptationwheel.pocket.compact");
+                String key = mechanic == MetaMechanic.BORDER ? "meta.adaptationwheel.border.cross" : "meta.adaptationwheel.pocket.compact";
+                Component text = Component.translatable(key);
                 int width = Math.min(Math.max(90, font().width(text) + 16), (x1 - x0) / 2);
-                utility.setMessage(text);
+                if (!text.equals(utility.getMessage())) {
+                    utility.setMessage(text);
+                    help(utility, key + ".tooltip");
+                }
                 utility.setWidth(width);
                 utility.setX(x1 - width);
             }
@@ -1656,6 +1698,8 @@ public final class AdaptationScreen extends Screen {
             int x = view.picking() ? -1 : mouseX, y = view.picking() ? -1 : mouseY;
             super.render(g, x, y, partialTick);
             view.render(g, x, y, partialTick);
+            Component help = view.hoverHelp(x, y);
+            if (help != null) setTooltipForNextRenderPass(help);
             if (view.picking()) view.renderPicker(g);
         }
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
@@ -1726,6 +1770,7 @@ public final class AdaptationScreen extends Screen {
             int y = y0 + (title ? 21 : 0);
             overview = new Flat(x0, y, 65, 15, Component.translatable(HITS + "overview"), b -> chooseHits(false));
             hits = new Tab(x0 + 69, y, 118, 15, Component.translatable(HITS + "title"), b -> chooseHits(true));
+            help(hits, "gui.adaptationwheel.summary.hits.tooltip");
             add.accept(overview);
             add.accept(hits);
             updateTabs();
@@ -2166,6 +2211,8 @@ public final class AdaptationScreen extends Screen {
             parts(g, font, session(true), sessionX, textY, chipX - 8 - sessionX);
             super.render(g, mouseX, mouseY, partialTick);
             view.render(g, mouseX, mouseY, state, items);
+            if (view.counterAt(mouseX, mouseY) >= 0)
+                setTooltipForNextRenderPass(Component.translatable("gui.adaptationwheel.summary.counter.tooltip"));
             int x = frame.left + 10;
             x += keycap(g, font, Component.translatable("gui.adaptationwheel.keys.esc").getString(), x, frame.statusY) + 4;
             g.drawString(font, Component.translatable("gui.adaptationwheel.keys.back"), x, frame.statusY, MUTED, false);

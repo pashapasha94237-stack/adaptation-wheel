@@ -1,52 +1,24 @@
 package ru.pasha.adaptationwheel.server;
 
 import com.mojang.logging.LogUtils;
+import ru.pasha.adaptationwheel.analysis.LocalModelInstaller;
 import ru.pasha.adaptationwheel.analysis.NeuralTransport;
+import ru.pasha.adaptationwheel.analysis.SandboxModelHttp;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
 import ru.pasha.adaptationwheel.core.LocalModelProfile;
 
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.EnumSet;
-import java.util.Locale;
+import java.util.List;
 import java.util.UUID;
 
 /** Owns the locally installed inference process. Launch and readiness checks run on the model worker. */
 final class InstalledLocalModel implements AutoCloseable {
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(1);
 
-    private record Instance(Process process, Path keyFile, String base, String token) {}
-
-    private static final class Installation {
-        private static final Path DIRECTORY = directory();
-        private static final EnumSet<LocalModelProfile> AVAILABLE = availableProfiles();
-
-        private static EnumSet<LocalModelProfile> availableProfiles() {
-            var result = EnumSet.noneOf(LocalModelProfile.class);
-            if (DIRECTORY == null || !Files.isRegularFile(DIRECTORY.resolve("runtime/llama-server.exe"))) return result;
-            for (var profile : LocalModelProfile.values()) {
-                try {
-                    if (Files.size(DIRECTORY.resolve(profile.fileName)) == profile.bytes) result.add(profile);
-                } catch (IOException absent) {
-                    // Installation and activation are independent. Unavailable files leave the other profile usable.
-                }
-            }
-            return result;
-        }
-    }
-
-    private static final class ReadinessClient {
-        private static final HttpClient INSTANCE = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)
-                .connectTimeout(PROBE_TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
-    }
+    private record Instance(WindowsModelSandbox process, Path keyFile, String token) {}
 
     private final LocalModelProfile profile;
     private volatile Instance instance;
@@ -56,18 +28,15 @@ final class InstalledLocalModel implements AutoCloseable {
     InstalledLocalModel(LocalModelProfile profile) { this.profile = profile; }
 
     static LocalModelProfile resolve(LocalModelProfile preferred) {
-        if (Installation.AVAILABLE.contains(preferred)) return preferred;
-        return Installation.AVAILABLE.isEmpty() ? null : Installation.AVAILABLE.iterator().next();
+        if (LocalModelInstaller.available(preferred)) return preferred;
+        for (LocalModelProfile profile : LocalModelProfile.values()) {
+            if (profile != preferred && LocalModelInstaller.available(profile)) return profile;
+        }
+        return null;
     }
     boolean ready() {
         Instance current = instance;
         return ready && current != null && current.process().isAlive();
-    }
-
-    private static Path directory() {
-        String appData = System.getenv("LOCALAPPDATA");
-        return appData != null && !appData.isBlank() && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")
-                ? Path.of(appData, "AdaptationWheel", "local-model") : null;
     }
 
     boolean confirms(NeuralTransport transport, String entityType, AdaptationProfile candidate, int timeout) throws Exception {
@@ -82,8 +51,8 @@ final class InstalledLocalModel implements AutoCloseable {
             }
         }
         // Vulkan may compile the first prompt's kernels after the server is already healthy.
-        int replyTimeout = firstReview && profile == LocalModelProfile.QWEN35_9B ? 20 : timeout;
-        return transport.confirms(selected.base() + "/v1/chat/completions", profile.alias, selected.token(), entityType, candidate, replyTimeout);
+        int replyTimeout = firstReview ? NeuralTransport.MAX_LOCAL_TIMEOUT_SECONDS : timeout;
+        return transport.confirms(selected.process().socket(), profile.alias, selected.token(), entityType, candidate, replyTimeout);
     }
 
     private Instance start() throws IOException {
@@ -94,28 +63,29 @@ final class InstalledLocalModel implements AutoCloseable {
         }
         if (previous != null && previous.process().isAlive()) return previous;
         if (previous != null) discard(previous);
-        Path directory = Installation.DIRECTORY;
+        Path directory = LocalModelInstaller.directory();
+        Path runtime = LocalModelInstaller.runtime();
+        if (directory == null || runtime == null) throw new IOException("Local llama-server is unavailable");
         Path model = directory.resolve(profile.fileName);
         if (Files.size(model) != profile.bytes) throw new IOException("Installed model is incomplete");
 
-        int port;
-        try (var listener = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}))) {
-            port = listener.getLocalPort();
-        }
         String token = UUID.randomUUID().toString();
-        Path keyFile = Files.createTempFile("adaptation-wheel-local-", ".key");
+        WindowsModelSandbox sandbox = null;
+        Path keyFile = null;
         try {
+            var files = SandboxModelFiles.prepare(directory, runtime, model, profile);
+            sandbox = WindowsModelSandbox.prepare(directory, files.runtime(), files.model());
+            keyFile = Files.createTempFile(sandbox.work(), "model-", ".key");
             Files.writeString(keyFile, token);
-            Path runtime = directory.resolve("runtime");
-            var launch = new ProcessBuilder(runtime.resolve("llama-server.exe").toString(), "-m", model.toString(),
-                    "--alias", profile.alias, "--host", "127.0.0.1", "--port", Integer.toString(port), "--api-key-file", keyFile.toString(),
+            var launch = new ProcessBuilder(files.runtime().resolve("llama-server.exe").toString(), "-m", files.model().toString(),
+                    "--alias", profile.alias, "--host", sandbox.socket().getFileName().toString(), "--api-key-file", keyFile.toString(),
                     "--device", "Vulkan0", "--gpu-layers", "99", "--ctx-size", "1024", "--parallel", "1",
-                    "--threads", "2", "--threads-batch", "2", "--temp", "0", "--reasoning", "off", "--no-ui",
-                    "--log-verbosity", "4");
-            launch.directory(runtime.toFile()).redirectErrorStream(true)
-                    .redirectOutput(directory.resolve("llama-server.log").toFile());
-            launch.environment().keySet().removeIf(name -> name.startsWith("LLAMA_"));
-            var started = new Instance(launch.start(), keyFile, "http://127.0.0.1:" + port, token);
+                    "--threads", "2", "--threads-batch", "2", "--temp", "0", "--reasoning", "off",
+                    "--offline", "--no-ui", "--no-agent", "--no-ui-mcp-proxy", "--no-slots", "--no-cache-idle-slots",
+                    "--cors-origins", "http://localhost", "--log-verbosity", "3");
+            limitEnvironment(launch, sandbox.cache());
+            sandbox.launch(launch, directory.resolve("llama-server.log"));
+            var started = new Instance(sandbox, keyFile, token);
             synchronized (this) {
                 if (!closed) {
                     instance = started;
@@ -124,24 +94,43 @@ final class InstalledLocalModel implements AutoCloseable {
             }
             dispose(started);
             throw new IOException("Local model session is closed");
-        } catch (IOException | RuntimeException failure) {
+        } catch (IOException | RuntimeException | LinkageError failure) {
             deleteKey(keyFile);
-            throw failure;
+            if (sandbox != null) sandbox.close();
+            throw new IOException("Could not start Qwen in the Windows AppContainer", failure);
+        }
+    }
+
+    static void limitEnvironment(ProcessBuilder launch, Path state) {
+        // Keep OS loading information and give the process its own cache and temporary paths.
+        // JVM options, launcher settings, API tokens and user-defined llama.cpp options are not inherited.
+        var env = launch.environment();
+        env.clear();
+        for (String name : List.of("SystemRoot", "WINDIR", "SystemDrive")) {
+            String value = System.getenv(name);
+            if (value != null && !value.isBlank()) env.put(name, value);
+        }
+        String systemRoot = env.get("SystemRoot");
+        if (systemRoot != null) env.put("PATH", Path.of(systemRoot, "System32").toString());
+        for (String name : List.of("TEMP", "TMP", "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")) {
+            env.put(name, state.toString());
         }
     }
 
     private void awaitReady(Instance selected) throws IOException, InterruptedException {
         long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
-        var health = HttpRequest.newBuilder(URI.create(selected.base() + "/health"))
-                .timeout(PROBE_TIMEOUT).GET().build();
+        Path socket = selected.process().socket();
         while (selected.process().isAlive() && System.nanoTime() - deadline < 0) {
             int status = 0;
             try {
-                status = ReadinessClient.INSTANCE.send(health, HttpResponse.BodyHandlers.discarding()).statusCode();
+                status = SandboxModelHttp.modelsStatus(socket, selected.token(), PROBE_TIMEOUT);
             } catch (IOException warmingUp) {
                 if (!selected.process().isAlive()) throw warmingUp;
             }
             if (status == 200) {
+                if (SandboxModelHttp.modelsStatus(socket, null, PROBE_TIMEOUT) != 401) {
+                    throw new IOException("Local model endpoint does not require the launch key");
+                }
                 synchronized (this) {
                     if (closed || selected != instance) throw new IOException("Local model session is closed");
                     ready = true;
@@ -164,11 +153,12 @@ final class InstalledLocalModel implements AutoCloseable {
     }
 
     private static void dispose(Instance selected) {
-        selected.process().destroyForcibly();
         deleteKey(selected.keyFile());
+        selected.process().close();
     }
 
     private static void deleteKey(Path path) {
+        if (path == null) return;
         try { Files.deleteIfExists(path); }
         catch (IOException failure) { LogUtils.getLogger().debug("Could not remove temporary local model key", failure); }
     }

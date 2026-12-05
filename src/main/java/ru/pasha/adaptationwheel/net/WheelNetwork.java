@@ -136,6 +136,7 @@ public final class WheelNetwork {
         }
     }
     public static void openMenu(ServerPlayer player) {
+        if (!ru.pasha.adaptationwheel.item.WheelItem.canOpenMenu(player)) return;
         sendTo(player,player);
         syncCatalogue(player,true);
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),new OpenPacket());

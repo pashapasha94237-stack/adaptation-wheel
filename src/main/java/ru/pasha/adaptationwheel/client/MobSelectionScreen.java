@@ -18,6 +18,7 @@ import ru.pasha.adaptationwheel.integration.ConfiguredMobSelectionAccess;
 
 /** The sword's mob picker stages a selection in the screen that opened it. */
 public final class MobSelectionScreen extends Screen {
+    private static final String HELP = "gui.adaptationwheel.mob_picker.";
     private final Screen parent;
     private final BiConsumer<List<String>, Map<String,Double>> save;
     private final double defaultMultiplier;
@@ -55,10 +56,11 @@ public final class MobSelectionScreen extends Screen {
         search=addRenderableWidget(new EditBox(font,left+8,46,panelWidth-152,20,Component.translatable("gui.adaptationwheel.mob_picker.search")));
         search.setMaxLength(128);search.setHint(Component.translatable("gui.adaptationwheel.mob_picker.search"));search.setValue(query);
         search.setResponder(value->{query=value;page=0;refresh();});
+        search.setTooltip(help("search.tooltip"));
         filter=addRenderableWidget(Button.builder(Component.empty(),b->{selectedOnly=!selectedOnly;page=0;refresh();})
-            .bounds(left+panelWidth-136,46,128,20).build());
+            .bounds(left+panelWidth-136,46,128,20).tooltip(help("filter.tooltip")).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.adaptationwheel.mob_picker.clear"),b->{model.clear();refresh();})
-            .bounds(left+panelWidth-114,24,106,18).build());
+            .bounds(left+panelWidth-114,24,106,18).tooltip(help("clear.tooltip")).build());
         for(int i=0;i<rows;i++) {
             int row=i;
             buttons.add(addRenderableWidget(Button.builder(Component.empty(),b->{int index=page*rows+row;if(index<visible.size()){model.toggle(visible.get(index).id());refresh();}})
@@ -74,15 +76,23 @@ public final class MobSelectionScreen extends Screen {
             });
             multipliers.add(input);
         }
-        previous=addRenderableWidget(Button.builder(Component.literal("<"),b->{page--;refresh();}).bounds(left+8,footer,36,20).build());
-        next=addRenderableWidget(Button.builder(Component.literal(">"),b->{page++;refresh();}).bounds(left+panelWidth-44,footer,36,20).build());
+        previous=addRenderableWidget(Button.builder(Component.literal("<"),b->{page--;refresh();})
+            .bounds(left+8,footer,36,20).tooltip(help("previous.tooltip")).build());
+        next=addRenderableWidget(Button.builder(Component.literal(">"),b->{page++;refresh();})
+            .bounds(left+panelWidth-44,footer,36,20).tooltip(help("next.tooltip")).build());
         done=addRenderableWidget(Button.builder(Component.translatable("gui.done"),b->{
             try{save.accept(model.selection(),model.multipliers());minecraft.setScreen(parent);}
             catch(RuntimeException failure){saveFailed=true;LogUtils.getLogger().error("Could not stage the sword's mob selection",failure);}
-        }).bounds(width/2-104,height-26,100,20).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.cancel"),b->onClose()).bounds(width/2+4,height-26,100,20).build());
+        }).bounds(width/2-104,height-26,100,20).tooltip(help("save_hint")).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.cancel"),b->onClose())
+            .bounds(width/2+4,height-26,100,20).tooltip(help("cancel.tooltip")).build());
         refresh();
     }
+
+    private static Tooltip help(String key) {
+        return Tooltip.create(Component.translatable(HELP + key));
+    }
+
     private void refresh() {
         if(filter==null)return;
         visible=model.filtered(query,selectedOnly);page=Math.max(0,Math.min(page,Math.max(0,(visible.size()-1)/rows)));
@@ -97,7 +107,10 @@ public final class MobSelectionScreen extends Screen {
             String name=entry.available()?entry.name():Component.translatable("gui.adaptationwheel.mob_picker.unavailable",entry.id()).getString();
             Component label=Component.translatable(model.selected(entry.id())?"gui.adaptationwheel.mob_picker.checked":"gui.adaptationwheel.mob_picker.unchecked",name);
             button.setMessage(Component.literal(font.plainSubstrByWidth(label.getString(),panelWidth-120)));
-            button.setTooltip(Tooltip.create(Component.literal(name+"\n"+entry.id())));
+            var hint = Component.literal(entry.available() ? name + "\n" + entry.id() : name).append("\n")
+                .append(Component.translatable(HELP + (model.selected(entry.id()) ? "remove.tooltip" : "add.tooltip")));
+            if (!entry.available()) hint.append("\n").append(Component.translatable(HELP + "unavailable.tooltip"));
+            button.setTooltip(Tooltip.create(hint));
         }
         updating=false;done.active=model.valid();
         previous.active=page>0;next.active=(page+1)*rows<visible.size();

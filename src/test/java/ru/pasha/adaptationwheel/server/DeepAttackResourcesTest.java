@@ -7,6 +7,7 @@ import ru.pasha.adaptationwheel.core.StageDurations;
 import ru.pasha.adaptationwheel.server.DeepAttackReview.EvidenceWindow;
 import ru.pasha.adaptationwheel.server.DeepAttackReview.Identity;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -22,11 +23,28 @@ public final class DeepAttackResourcesTest {
         cancelRunningRequest();
         removeDepartedWaiters();
         overlappingProjectileEvidence();
+        modelEnvironment();
         check(DeepAttackReview.budget(4, 3, true) == 4, "A light tick permits the configured budget");
         check(DeepAttackReview.budget(4, 31, true) == 1, "The budget shrinks under load");
         check(DeepAttackReview.budget(4, 40, true) == 0, "An overloaded server defers the background task");
         check(DeepAttackReview.budget(4, 1, false) == 0, "An individual overrun must be respected");
         System.out.println("DeepAttackResourcesTest: projectile evidence, model coalescing, cancellation, subscriber cleanup, expiry and adaptive CPU budget passed.");
+    }
+
+    private static void modelEnvironment() {
+        var launch = new ProcessBuilder("llama-server");
+        launch.environment().put("ADAPTATION_WHEEL_API_KEY", "test-key");
+        launch.environment().put("LLAMA_ARG_AGENT", "true");
+        launch.environment().put("VK_DRIVER_FILES", "external-driver.json");
+        var state = Path.of("model-test-state").toAbsolutePath();
+        InstalledLocalModel.limitEnvironment(launch, state);
+        var env = launch.environment();
+        check(!env.containsKey("ADAPTATION_WHEEL_API_KEY") && !env.containsKey("LLAMA_ARG_AGENT")
+                && !env.containsKey("VK_DRIVER_FILES"), "Runtime must not inherit credentials, agent flags or driver overrides");
+        check(env.keySet().stream().allMatch(Set.of("SystemRoot", "WINDIR", "SystemDrive", "PATH", "TEMP", "TMP",
+                "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")::contains), "Runtime environment is an allowlist");
+        check(state.toString().equals(env.get("TEMP")) && state.toString().equals(env.get("USERPROFILE")),
+                "Runtime temporary files and caches must stay in the wheel directory");
     }
 
     private static void sharedAnswers() {

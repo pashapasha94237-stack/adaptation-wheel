@@ -1,19 +1,32 @@
 package ru.pasha.adaptationwheel.client;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import ru.pasha.adaptationwheel.LearningConfig;
+import ru.pasha.adaptationwheel.WheelSettings.Change;
+import ru.pasha.adaptationwheel.WheelSettings.Result;
+import ru.pasha.adaptationwheel.WheelSettings.Scope;
+import ru.pasha.adaptationwheel.analysis.LocalModelInstaller;
+import ru.pasha.adaptationwheel.analysis.LocalModelInstaller.Phase;
 import ru.pasha.adaptationwheel.core.LearningMode;
+import ru.pasha.adaptationwheel.core.LocalModelProfile;
 import ru.pasha.adaptationwheel.net.LearningNetwork;
+import ru.pasha.adaptationwheel.net.WheelNetwork;
 import static ru.pasha.adaptationwheel.client.WheelUi.*;
 
 /**
@@ -27,6 +40,7 @@ import static ru.pasha.adaptationwheel.client.WheelUi.*;
  */
 public final class LearningScreen extends Screen {
     private static final String KEY = "learning.adaptationwheel.";
+    private static final String MODEL_KEY = "gui.adaptationwheel.options.local_model.";
     private static final int PICK = 0xFF2A2330, PICK_HOT = 0xFF342C39, STRIP = 0xFF3A2418, KEY_BG = 0xFF2C2632,
             KEY_EDGE = 0xFF4A4050, CHIP = 0xFF282A26, NOW = 0xFF34392F;
     /** 9×9 icons of the knowledge sources: the prepared base, the player's fights, the mods' definitions. */
@@ -45,6 +59,12 @@ public final class LearningScreen extends Screen {
     /** A «При смене режима» chip, relative to the top of the scrolled block. */
     private record Chip(int x, int y, int width, String text, int index) {}
 
+    private record ExperimentSave(int id, WeakReference<ClientPacketListener> connection, LocalModelProfile approvedProfile, long deadline) {
+        boolean matches(ClientPacketListener current) { return current != null && connection.get() == current; }
+    }
+    private static ExperimentSave pendingExperiment;
+    private static int nextExperimentId;
+
     private final Screen parent;
     /** The pick buttons of the tiles (rows of the list in the compact layout), read by the probe's LearningQa. */
     private final EnumMap<LearningMode, Flat> modes = new EnumMap<>(LearningMode.class);
@@ -59,6 +79,10 @@ public final class LearningScreen extends Screen {
     private boolean keyboard;
     private String signature;
     private LearningMode shownMode;
+    private Flat experimentButton;
+    private Component experimentTip;
+    private Component experimentDownload;
+    private Result experimentResult;
 
     public LearningScreen(Screen parent) {
         super(Component.translatable(KEY + "title"));
@@ -77,15 +101,130 @@ public final class LearningScreen extends Screen {
             modes.put(mode, addRenderableWidget(button));
         }
         addRenderableWidget(new Flat(layout.buttonX, layout.buttonY, layout.buttonW, layout.buttonH, Component.translatable("gui.back"), b -> onClose()));
+        experimentButton = addRenderableWidget(new Flat(layout.experimentButtonX, layout.experimentButtonY,
+                layout.experimentButtonW, 16, tr("experiment.enable"), b -> toggleExperiment()));
+        experimentTip = null;
+        updateExperiment();
         signature = null; refresh = 0;
         relayout(LearningClient.state());
         LearningNetwork.request();
+        if (hasRemoteConnection()) WheelNetwork.refreshWorldSettings();
     }
 
     @Override public void tick() {
         if (++refresh % 20 == 0) LearningNetwork.request();
         var state = LearningClient.state();
         modes.forEach((mode, button) -> button.active = state != null && state.editable() && (layout.compact || mode != state.mode()));
+        updateExperiment();
+    }
+
+    private boolean experimentAvailable() {
+        return minecraft.level != null && minecraft.player != null && minecraft.getConnection() != null
+                && LearningConfig.SPEC.isLoaded();
+    }
+
+    private boolean hasRemoteConnection() {
+        var connection = minecraft.getConnection();
+        return connection != null && !connection.getConnection().isMemoryConnection();
+    }
+
+    private boolean canEditExperiment() {
+        return experimentAvailable() && (minecraft.player.hasPermissions(2) || LocalModelNotice.ownsIntegratedWorld(minecraft));
+    }
+
+    private boolean experimentSaving() {
+        if (pendingExperiment == null) return false;
+        if (!pendingExperiment.matches(minecraft.getConnection())) {
+            pendingExperiment = null;
+            return false;
+        }
+        if (Util.getMillis() < pendingExperiment.deadline()) return true;
+        experimentResult = Result.FAILED;
+        return false;
+    }
+
+    private void updateExperiment() {
+        boolean saving = experimentSaving();
+        boolean editable = canEditExperiment();
+        boolean enabled = experimentAvailable() && LearningConfig.DEEP_REVIEW.get();
+        experimentButton.active = editable && !saving;
+        experimentButton.setMessage(saving ? Component.translatable("gui.adaptationwheel.options.saving")
+                : tr(enabled ? "experiment.disable" : "experiment.enable"));
+        experimentDownload = experimentDownloadStatus();
+        var tooltip = tr("experiment.title").copy().append("\n").append(tr("experiment.tooltip"));
+        if (hasRemoteConnection()) tooltip.append("\n").append(tr("experiment.hosted"));
+        if (!editable) tooltip.append("\n").append(tr("experiment.server"));
+        if (experimentResult != null) tooltip.append("\n").append(experimentError());
+        if (!tooltip.equals(experimentTip)) {
+            experimentTip = tooltip;
+            experimentButton.setTooltip(Tooltip.create(tooltip));
+        }
+    }
+
+    private Component experimentError() {
+        return Component.translatable("gui.adaptationwheel.options.result." + experimentResult.name().toLowerCase(Locale.ROOT));
+    }
+
+    private Component experimentDownloadStatus() {
+        if (!LearningConfig.SPEC.isLoaded() || !LocalModelNotice.ownsIntegratedWorld(minecraft)) return null;
+        var snapshot = LocalModelInstaller.snapshot(LearningConfig.DEEP_MODEL_PROFILE.get());
+        Phase phase = snapshot.phase();
+        if (phase == Phase.IDLE || phase == Phase.READY || phase == Phase.UNSUPPORTED) return null;
+        Component label = Component.translatable(MODEL_KEY + "phase." + phase.name().toLowerCase(Locale.ROOT));
+        if ((phase == Phase.RUNTIME || phase == Phase.MODEL || phase == Phase.PAUSED) && snapshot.total() > 0) {
+            long percent = Math.max(0, Math.min(100, Math.round(100.0 * snapshot.bytes() / snapshot.total())));
+            return Component.translatable(MODEL_KEY + "progress", label, percent);
+        }
+        return label;
+    }
+
+    private void toggleExperiment() {
+        if (experimentSaving() || !canEditExperiment()) return;
+        boolean enabled = LearningConfig.DEEP_REVIEW.get();
+        var profile = LearningConfig.DEEP_MODEL_PROFILE.get();
+        var connection = minecraft.getConnection();
+        if (!enabled && LocalModelNotice.shouldDownload(minecraft, true, LearningConfig.NEURAL_ENABLED.get(),
+                LearningConfig.DEEP_INSTALLED_MODEL.get(), profile)) {
+            LocalModelNotice.askDownload(this, profile, approved -> {
+                if (approved && minecraft.screen == this && minecraft.getConnection() == connection)
+                    saveExperiment(false, profile);
+            });
+        } else {
+            saveExperiment(enabled, null);
+        }
+    }
+
+    private void saveExperiment(boolean before, LocalModelProfile approvedProfile) {
+        if (experimentSaving() || !canEditExperiment()) return;
+        if (LearningConfig.DEEP_REVIEW.get() != before
+                || approvedProfile != null && LearningConfig.DEEP_MODEL_PROFILE.get() != approvedProfile) {
+            experimentResult = Result.CONFLICT;
+            updateExperiment();
+            return;
+        }
+        nextExperimentId = nextExperimentId == Integer.MIN_VALUE ? -1 : nextExperimentId - 1;
+        int id = nextExperimentId;
+        String key = Scope.LEARNING.field(LearningConfig.DEEP_REVIEW).id();
+        experimentResult = null;
+        pendingExperiment = new ExperimentSave(id, new WeakReference<>(minecraft.getConnection()), approvedProfile, Util.getMillis() + 8_000);
+        if (!WheelNetwork.saveWorldSettings(id, Scope.LEARNING, Map.of(key, new Change(Boolean.toString(before), Boolean.toString(!before))))) {
+            pendingExperiment = null;
+            experimentResult = Result.TOO_LARGE;
+        }
+        updateExperiment();
+    }
+
+    public static void worldSaved(int id, Result result) {
+        var mc = Minecraft.getInstance();
+        var pending = pendingExperiment;
+        if (pending == null || pending.id() != id || !pending.matches(mc.getConnection())) return;
+        pendingExperiment = null;
+        if (result == Result.SAVED)
+            LocalModelNotice.installIfEnabled(mc, pending.approvedProfile());
+        if (mc.screen instanceof LearningScreen learning) {
+            learning.experimentResult = result == Result.SAVED ? null : result;
+            learning.updateExperiment();
+        }
     }
 
     // ----- texts -----
@@ -186,8 +325,12 @@ public final class LearningScreen extends Screen {
         helpX = helpY = -1;
         if (layout.compact) renderCompact(g, state, mouseX, mouseY);
         else renderWide(g, state, mouseX, mouseY);
+        renderExperiment(g);
         super.render(g, mouseX, mouseY, partialTick);
-        if (layout.compact) {
+        if (mouseX >= layout.experimentX && mouseX < layout.experimentX + layout.experimentW
+                && mouseY >= layout.experimentY && mouseY < layout.experimentEndY && !experimentButton.isHovered()) {
+            g.renderTooltip(font, font.split(experimentTip, 250), mouseX, mouseY);
+        } else if (layout.compact) {
             // The compact study line has no room for the «?»: hovering the line itself explains the definitions.
             if (state != null && mouseX >= layout.listX && mouseX < layout.right - 10 && mouseY >= layout.studyY - 1 && mouseY < layout.barY + 4)
                 g.renderTooltip(font, help(), mouseX, mouseY);
@@ -204,6 +347,31 @@ public final class LearningScreen extends Screen {
                         g.renderTooltip(font, font.split(tr(CHANGES[chip.index()]), 220), mouseX, mouseY);
                 }
         }
+    }
+
+    private void renderExperiment(GuiGraphics g) {
+        boolean available = experimentAvailable();
+        boolean enabled = available && LearningConfig.DEEP_REVIEW.get();
+        Component status = tr(!available ? "experiment.unavailable" : enabled ? "experiment.on" : "experiment.off");
+        LearningLayout l = layout;
+        if (experimentDownload != null && !l.compact)
+            status = status.copy().append(" · ").append(experimentDownload);
+        else if (experimentResult != null)
+            status = status.copy().append(" · ").append(experimentError());
+        int besideButton = l.experimentButtonX - l.experimentX - 6;
+        int titleWidth = l.compact ? l.experimentW : besideButton;
+        int statusWidth = l.compact ? besideButton : l.experimentW;
+        String titleText = tr("experiment.title").getString();
+        float titleScale = Mth.clamp((float) titleWidth / Math.max(1, font.width(titleText)), 0.8F, 1.0F);
+        g.pose().pushPose();
+        g.pose().translate(l.experimentX, l.experimentY, 0);
+        g.pose().scale(titleScale, titleScale, 1);
+        g.drawString(font, fit(font, titleText, Math.round(titleWidth / titleScale)), 0, 0, GOLD, false);
+        g.pose().popPose();
+        g.drawString(font, fit(font, status.getString(), statusWidth), l.experimentX, l.experimentStatusY,
+                experimentResult != null ? WARN : enabled ? GOOD : MUTED, false);
+        if (l.compact && experimentDownload != null)
+            g.drawString(font, fit(font, experimentDownload.getString(), l.experimentW), l.experimentX, l.experimentStatusY + 12, TEXT, false);
     }
 
     /** Title on the left, «Сейчас: …» on the right as in the mock-up. */
@@ -373,7 +541,13 @@ public final class LearningScreen extends Screen {
     }
 
     private void hints(GuiGraphics g, String key) {
-        g.drawString(font, fit(font, tr(key).getString(), layout.hintsWidth()), layout.hintsX, layout.hintsY, FAINT, false);
+        if (layout.compact) {
+            g.drawString(font, fit(font, tr(key).getString(), layout.hintsWidth()), layout.hintsX, layout.hintsY, FAINT, false);
+        } else {
+            var lines = font.split(tr(key), layout.hintsWidth());
+            for (int i = 0; i < Math.min(2, lines.size()); i++)
+                g.drawString(font, lines.get(i), layout.hintsX, layout.hintsY + i * 10, FAINT, false);
+        }
     }
 
     private void renderCompact(GuiGraphics g, LearningNetwork.State state, int mouseX, int mouseY) {
@@ -442,17 +616,23 @@ public final class LearningScreen extends Screen {
 
     @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
         if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_BACKSPACE || ClientEvents.MENU.matches(key, scanCode)) { onClose(); return true; }
+        boolean activate = key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE;
+        if (activate && getFocused() == experimentButton) return super.keyPressed(key, scanCode, modifiers);
         for (int i = 0; i < LearningLayout.MODES; i++)
-            if (key == GLFW.GLFW_KEY_1 + i || key == GLFW.GLFW_KEY_KP_1 + i) { keyboard = true; choose(i); return true; }
+            if (key == GLFW.GLFW_KEY_1 + i || key == GLFW.GLFW_KEY_KP_1 + i) {
+                if (getFocused() == experimentButton) setFocused(null);
+                keyboard = true; choose(i); return true;
+            }
         boolean across = key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT;
         boolean down = key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN;
         if (across || down && layout.compact) {
+            if (getFocused() == experimentButton) setFocused(null);
             int start = cursor >= 0 ? cursor : LearningConfig.defaultMode().ordinal();
             cursor = keyboard || layout.compact ? LearningLayout.step(start, key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_UP ? -1 : 1) : start;
             keyboard = true; return true;
         }
         if (down) { scroll = Mth.clamp(scroll + (key == GLFW.GLFW_KEY_DOWN ? 22 : -22), 0, maxScroll); return true; }
-        if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE) && (keyboard || layout.compact) && cursor >= 0) {
+        if (activate && (keyboard || layout.compact) && cursor >= 0) {
             choose(cursor); return true;
         }
         if (key == GLFW.GLFW_KEY_PAGE_DOWN || key == GLFW.GLFW_KEY_PAGE_UP) {

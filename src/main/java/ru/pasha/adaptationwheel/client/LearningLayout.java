@@ -21,6 +21,8 @@ final class LearningLayout {
     final int listX, listY, listW, row, rowStep, lockedY, detailX, detailY, detailW, ruleY, statsY, smallTileW, smallTileH,
             studyY, barY, changeY;
     final int hintsX, hintsY, buttonX, buttonY, buttonW, buttonH;
+    final int experimentX, experimentY, experimentW, experimentStatusY, experimentEndY;
+    final int experimentButtonX, experimentButtonY, experimentButtonW;
 
     LearningLayout(int width, int height) {
         compact = width < COMPACT_BELOW_WIDTH || height < WIDE_MIN_HEIGHT;
@@ -83,7 +85,15 @@ final class LearningLayout {
             leadY = textW = cardW = gap = studyW = tilesX = tileW = -1;
             textX = listX;
         }
-        hintsX = textX;
+        experimentX = textX;
+        experimentY = compact ? lockedY + 15 : buttonY - 2;
+        experimentW = compact ? listW : 218;
+        experimentStatusY = experimentY + (compact ? 12 : 17);
+        experimentEndY = experimentStatusY + (compact ? 21 : 9);
+        experimentButtonW = 72;
+        experimentButtonX = experimentX + experimentW - experimentButtonW;
+        experimentButtonY = experimentY + (compact ? 8 : 0);
+        hintsX = compact ? textX : experimentX + experimentW + 10;
     }
 
     int cardX(int index) {

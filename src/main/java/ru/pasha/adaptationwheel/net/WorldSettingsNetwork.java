@@ -179,7 +179,9 @@ public final class WorldSettingsNetwork {
         }
 
         static void reply(Reply reply) {
-            ru.pasha.adaptationwheel.client.WheelSettingsScreen.worldSaved(reply.id(), reply.result());
+            // Quick learning toggles use negative IDs, separate from the settings editor.
+            if (reply.id() < 0) ru.pasha.adaptationwheel.client.LearningScreen.worldSaved(reply.id(), reply.result());
+            else ru.pasha.adaptationwheel.client.WheelSettingsScreen.worldSaved(reply.id(), reply.result());
         }
     }
 }

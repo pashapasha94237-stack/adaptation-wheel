@@ -26,6 +26,10 @@ public final class WheelItem extends ArmorItem {
         public float getKnockbackResistance() { return 0; }
     };
     public WheelItem() { super(MATERIAL,ArmorItem.Type.HELMET,new Item.Properties().stacksTo(1).fireResistant()); }
+
+    public static boolean canOpenMenu(Player player) {
+        return player.isAlive() && player.getInventory().hasAnyMatching(stack -> stack.getItem() instanceof WheelItem);
+    }
     /**
      * No modifiers at all: ArmorItem adds armour 0 and toughness 0, which vanilla hides line by line but still heads
      * with an empty «Когда надето на голову:» in the tooltip.

@@ -56,7 +56,8 @@ public final class WheelSkinScreen extends Screen {
         layout = new SkinLayout(width, height);
         SkinLayout l = layout;
         addRenderableWidget(new IconButton(l.backX, l.backY, IconButton.BACK, Component.translatable("gui.back"), b -> onClose()));
-        addRenderableWidget(new Flat(l.clickX, l.clickY, l.clickW, l.clickH, Component.translatable("skin.adaptationwheel.click"), b -> click()));
+        var stageClick = addRenderableWidget(new Flat(l.clickX, l.clickY, l.clickW, l.clickH, Component.translatable("skin.adaptationwheel.click"), b -> click()));
+        stageClick.setTooltip(Tooltip.create(Component.translatable("skin.adaptationwheel.click.tooltip")));
         wear = addRenderableWidget(new Flat(l.wearX, l.buttonY, l.wearW, l.buttonH, Component.empty(), b -> wear()));
         addRenderableWidget(new Flat(l.backButtonX, l.buttonY, l.backButtonW, l.buttonH, Component.translatable("gui.back"), b -> onClose()));
         voidLines = Math.min(l.voidLines(), wrap(description(VOID), l.px1 - l.px0).size());
@@ -144,6 +145,7 @@ public final class WheelSkinScreen extends Screen {
     private void updateWear() {
         boolean worn = SKINS[selected] == WheelSkinClient.chosen();
         wear.setMessage(Component.translatable(worn ? "skin.adaptationwheel.worn" : "skin.adaptationwheel.wear"));
+        wear.setTooltip(Tooltip.create(Component.translatable(worn ? "skin.adaptationwheel.worn.tooltip" : "skin.adaptationwheel.wear.tooltip")));
         wear.active = !worn;
         wear.accent = !worn;
         wear.selected = worn;

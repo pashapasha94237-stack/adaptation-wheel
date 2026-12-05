@@ -21,7 +21,7 @@
 
 Every damage source, mob species, harmful effect and condition, from vanilla or from any mod, gets its own adaptation. Four stages take it from **20 % to 100 % protection**; every repeat hit speeds the current stage up; bosses get a fifth stage that ends in immunity and a one-hit kill. A local analyzer (no internet, no language model) classifies attacks from any mod. The wheel also learns 39 non-combat annoyances, unlocks an embedded FPS optimizer and comes with the Sword of Extermination and nine looks.
 
-The mod ships as **one jar**: the wheel, the sword, and **Adapt Boost 1.7.0** (optimizer) are all inside. Distant Horizons is no longer bundled (since 4.49.0); you can still install it as a separate mod, but the wheel does not use it.
+The wheel, the sword, and **Adapt Boost 1.8.3** ship in one JAR in the 4.52.0-preview.15.4 build. Distant Horizons can be installed as a separate mod.
 
 ## Contents
 
@@ -77,6 +77,7 @@ The mod ships as **one jar**: the wheel, the sword, and **Adapt Boost 1.7.0** (o
 - **14 categories** (fire, physical, projectile, explosion, magic, effect, hunger, cold, darkness, environment, light, electric, poison, suffocation), each with its own stage times.
 - **Evidence order:** datapack tags `adaptationwheel:adaptation/<category>` → vanilla damage-type tags and known vanilla types → observed delivery and attributed elements → compatibility tables (428 damage types from a 616-mod corpus, 13 tags) → the type's own mod tags → attributed effects → name vocabulary → harmful effect → fallback. Every verdict carries a confidence value and a reason shown in the menu.
 - **Three learning modes** (Ctrl+L): *Base only*; *Learns in combat* (remembers real hits, effects and how protection worked); *Combat + world study* (reads the damage types and effects of installed mods ahead of time, 8 definitions/s by default, never generates chunks and never grants stages). Memory lives in player NBT and in `adaptationwheel/learning/<trained|untrained>/<UUID>.json`.
+- **Deep analysis (experimental)** starts off. Open **J → Learning** to switch on background review of uncertain attacks. In singleplayer on Windows x64, the first download of a selected local model and llama.cpp requires confirmation. The managed runtime runs in a Windows AppContainer with no network capabilities and communicates through a filesystem socket. It can read the selected weights and engine files, write to its own workspace, and use the system components needed for Vulkan. The main analyzer continues if the sandbox cannot start. Turn the experiment off to stop model review and pause any active download.
 - **Learned patterns:** three agreeing known abilities can cautiously refine a new weak category; contradictions abstain; guesses never train themselves; stages and immunity never transfer.
 - **Manual fix:** press **K** in the details to correct a category (or take the correction back). Only the name and the stage times of that row change; the analyzer keeps collecting data.
 - **`/adaptation why <adaptation>`** explains category, confidence, reason, facts, danger pace, what a mob mainly hits with, and element experience.
@@ -84,7 +85,7 @@ The mod ships as **one jar**: the wheel, the sword, and **Adapt Boost 1.7.0** (o
 
 ### The J menu and HUD
 
-- **J** (rebindable; also `/adaptation menu` or Shift + right-click with the wheel in hand). The menu does not pause the game.
+- **J** opens the menu while the wheel is in your inventory, held in either hand, or equipped. You can rebind the key, use `/adaptation menu`, or Shift + right-click with the wheel in hand. The menu closes if you lose the last wheel.
 - Opens on the **Wheel Summary**: a ring of marks, «What's next», counters (running / waiting for a hit / disabled), a tip, protection per category with weak spots, and a session journal.
 - **Tabs «Mine» and «Catalogue»** with counts, search by name or id, a category filter, grouped rows (Learning / Waiting for a hit / Done / Disabled / Not met), per-row switches.
 - **Details:** a «Now» card (protection, stage → target, bar, time and speed or the pause reason), «What it gives», analysis with the confidence bar, «Where the knowledge comes from», history, a folded settings block with the source id for Configured.
@@ -101,7 +102,7 @@ The mod ships as **one jar**: the wheel, the sword, and **Adapt Boost 1.7.0** (o
 
 ### Low FPS → Adapt Boost
 
-When your FPS stays between 1 and 59, the «Low FPS» adaptation runs. Stage IV unlocks the embedded **Adapt Boost 1.7.0** optimizer (mod ID `pashaboost`): **F8** opens its screen, **F9** runs an A/B measurement, **F10** toggles it. It contains, among other things: a FerriteCore-based memory port, direct glyph lookup, sign text culling, sampler-name and vertex-element caches, entity data lock elision, particle light sharing, primitive-array quad sorting, same-value XP orb merging, a frame cap while the window is unfocused, distant-mob culling and version-gated fixes for hotspots in Alex's Mobs, Twilight Forest, BrandonsCore and Mahou Tsukai. Every feature has a JVM opt-out (`-Dpashaboost.disable*`) and the mixin plugin stands down next to mods that replace the same thing (Embeddium, Sodium-based mods, ModernFix, Clumps, FerriteCore, Lithium, Oculus…). Tested with and without OptiFine; on a dedicated server it does nothing.
+When your FPS stays between 1 and 59, the «Low FPS» adaptation runs. Stage IV unlocks the embedded **Adapt Boost** optimizer (mod ID `pashaboost`): **F8** opens its settings with standard Minecraft controls, **F9** runs an A/B measurement, and **F10** toggles it. The game opens its usual Video Settings screen, including OptiFine's controls when installed. Adapt Boost includes a FerriteCore-based memory port, direct glyph lookup, sign text culling, sampler-name and vertex-element caches, entity data lock elision, particle light sharing, primitive-array quad sorting, same-value XP orb merging, a frame cap while the window is unfocused, distant-mob culling and version-gated fixes for hotspots in Alex's Mobs, Twilight Forest, BrandonsCore and Mahou Tsukai. Every feature has a JVM opt-out (`-Dpashaboost.disable*`). The mixin plugin stands down next to mods that replace the same thing (Embeddium, Sodium-based mods, ModernFix, Clumps, FerriteCore, Lithium, Oculus…). Adapt Boost runs on the client.
 
 ### 39 non-combat adaptations
 
@@ -248,7 +249,7 @@ CHANGELOG.md, VALIDATION-*.md, *-ANALYZER.md, UTILITY-MECHANICS.md   history and
 ## Licence and credits
 
 - The wheel's own code, data, models and texts: **MIT** ([LICENSE](LICENSE)).
-- **Adapt Boost 1.7.0:** MIT, with two ModernFix-derived classes under LGPL-3.0-or-later and FerriteCore-derived code under MIT; ideas credited to particle_core, Clumps, Dynamic FPS, ImmediatelyFast, Embeddium, Sodium, Lithium and MoreCulling.
+- **Adapt Boost** uses MIT, with two ModernFix-derived classes under LGPL-3.0-or-later and FerriteCore-derived code under MIT. Ideas credited to particle_core, Clumps, Dynamic FPS, ImmediatelyFast, Embeddium, Sodium, Lithium and MoreCulling.
 - Full notices, hashes and source pins: [THIRD-PARTY.md](THIRD-PARTY.md).
 - The looks «Malevolent Shrine» and «Infinite Void» are original models whose names reference *Jujutsu Kaisen*; no third-party assets are included. Minecraft is a trademark of Mojang/Microsoft; this is an unofficial mod.
 
