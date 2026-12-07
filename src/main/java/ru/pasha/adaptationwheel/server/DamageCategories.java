@@ -30,6 +30,11 @@ import java.util.Set;
 /** Local registry/tag/name analysis. No model, external requests or generated rules. */
 public final class DamageCategories {
     private static final Set<String> BASIC_MELEE=Set.of("minecraft:mob_attack", "minecraft:mob_attack_no_aggro", "minecraft:player_attack");
+    private static final String ARROWS = "damage:minecraft:arrow";
+    private static final Set<String> SHARED_DAMAGE = Set.of(
+            "damage:minecraft:lava", "damage:minecraft:drown", "damage:minecraft:falling_block",
+            "damage:minecraft:fall", "damage:minecraft:cactus", "damage:minecraft:thorns",
+            ARROWS, "damage:minecraft:explosion");
     private static final AdaptationProfile[] PROFILES=AdaptationProfile.values();
     private static final java.util.Map<AdaptationProfile,TagKey<DamageType>> PROFILE_TAGS=createProfileTags();
     private static final Set<net.minecraft.world.entity.ai.attributes.Attribute> HELPFUL_ATTRIBUTES=Set.of(
@@ -76,8 +81,39 @@ public final class DamageCategories {
             case "damage:minecraft:unattributed_fireball" -> "damage:minecraft:fireball";
             case "mob:minecraft:husk", "mob:minecraft:drowned", "mob:minecraft:zombie_villager",
                     "mob:minecraft:zombified_piglin" -> "mob:minecraft:zombie";
+            default -> sharedDamageKey(key);
+        };
+    }
+
+    /** Only mechanically related hazards share progress. A fireball remains its own attack. */
+    static String sharedDamageKey(String key) {
+        return switch (key) {
+            case "damage:minecraft:in_fire", "damage:minecraft:on_fire", "damage:minecraft:hot_floor"
+                    -> "damage:minecraft:lava";
+            case "damage:minecraft:in_wall", "damage:minecraft:cramming" -> "damage:minecraft:drown";
+            case "damage:minecraft:falling_anvil", "damage:minecraft:falling_stalactite"
+                    -> "damage:minecraft:falling_block";
+            case "damage:minecraft:fly_into_wall" -> "damage:minecraft:fall";
+            case "damage:minecraft:sweet_berry_bush", "damage:aether_redux:zanberry_bush",
+                    "damage:atmospheric:barrel_cactus", "damage:neapolitan:beanstalk_thorns",
+                    "damage:twilightforest:thorns", "damage:undergarden:blisterberry_bush"
+                    -> "damage:minecraft:cactus";
+            case "damage:spartanweaponry:armor_piercing_bolt", "damage:mutantmonsters:mutant_arrow" -> ARROWS;
+            case "damage:minecraft:bad_respawn_point" -> "damage:minecraft:explosion";
             default -> key;
         };
+    }
+
+    static boolean sharedDamageFamily(String key) {
+        return SHARED_DAMAGE.contains(key);
+    }
+
+    /** A mapped mod damage type can override its fallback projectile or block identity. */
+    static boolean usesSharedDamage(DamageSource source) {
+        var type = source.typeHolder().unwrapKey().orElse(null);
+        if (type == null || type.location().getNamespace().equals("minecraft")) return false;
+        var key = "damage:" + type.location();
+        return !sharedDamageKey(key).equals(key);
     }
 
     /** Indirect magic is a potion only when a potion delivered it; a guardian's beam and evoker fangs share the type. */

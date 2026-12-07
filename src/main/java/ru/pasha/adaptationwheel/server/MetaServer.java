@@ -50,13 +50,21 @@ public final class MetaServer {
     public static void cross(ServerPlayer p){
         if(!full(p,MetaMechanic.BORDER)||p.tickCount-BORDER_COOLDOWN.getOrDefault(p,-100)<20)return;
         var b=p.serverLevel().getWorldBorder();double minX=b.getMinX(),maxX=b.getMaxX(),minZ=b.getMinZ(),maxZ=b.getMaxZ();
-        if(Math.abs(distanceToBorder(p))>6||b.getSize()<16)return;
-        double x=p.getX(),z=p.getZ();double[] gaps={Math.abs(x-minX),Math.abs(x-maxX),Math.abs(z-minZ),Math.abs(z-maxZ)};
-        int side=0;for(int i=1;i<4;i++)if(gaps[i]<gaps[side])side=i;
-        boolean out=outside(p);
-        if(side==0)x=minX+(out?4:-4);if(side==1)x=maxX+(out?-4:4);if(side==2)z=minZ+(out?4:-4);if(side==3)z=maxZ+(out?-4:4);
         double entryX=p.getX(),entryY=p.getY(),entryZ=p.getZ();
-        if(safeTeleport(p,x,z)){
+        double distance=b.getDistanceToBorder(entryX,entryZ);
+        if(Math.abs(distance)>6||b.getSize()<16)return;
+        double x=entryX,z=entryZ;
+        boolean out=distance<0;
+        if(out){
+            // A corner can have two crossed faces. Keep the coordinate along any face that is still in bounds.
+            if(x<minX)x=minX+4;else if(x>maxX)x=maxX-4;
+            if(z<minZ)z=minZ+4;else if(z>maxZ)z=maxZ-4;
+        }else{
+            double[] gaps={x-minX,maxX-x,z-minZ,maxZ-z};
+            int side=0;for(int i=1;i<4;i++)if(gaps[i]<gaps[side])side=i;
+            if(side==0)x=minX-4;if(side==1)x=maxX+4;if(side==2)z=minZ-4;if(side==3)z=maxZ+4;
+        }
+        if(out!=(b.getDistanceToBorder(x,z)<0)&&safeTeleport(p,x,z)&&out!=outside(p)){
             BORDER_COOLDOWN.put(p,p.tickCount);tag(p).putBoolean("Outside",!out);
             if(!out){var anchor=new CompoundTag();anchor.putDouble("X",entryX);anchor.putDouble("Y",entryY);anchor.putDouble("Z",entryZ);anchor.putString("Dimension",p.level().dimension().location().toString());tag(p).put("BorderAnchor",anchor);}
         }
@@ -84,16 +92,17 @@ public final class MetaServer {
         var b=p.serverLevel().getWorldBorder();double margin=Math.min(4,b.getSize()/4);
         if(!outside(p)){tag(p).putBoolean("Outside",false);return;}
         var anchor=tag(p).getCompound("BorderAnchor");
-        if(p.level().dimension().location().toString().equals(anchor.getString("Dimension"))&&b.isWithinBounds(new BlockPos((int)Math.floor(anchor.getDouble("X")),0,(int)Math.floor(anchor.getDouble("Z"))))){
-            if(safeTeleport(p,anchor.getDouble("X"),anchor.getDouble("Z"),anchor.getDouble("Y"))){tag(p).putBoolean("Outside",false);return;}
+        double anchorX=anchor.getDouble("X"),anchorZ=anchor.getDouble("Z");
+        if(p.level().dimension().location().toString().equals(anchor.getString("Dimension"))&&b.isWithinBounds(anchorX,anchorZ)){
+            if(safeTeleport(p,anchorX,anchorZ,anchor.getDouble("Y"))&&!outside(p)){tag(p).putBoolean("Outside",false);return;}
         }
         double x=Math.max(b.getMinX()+margin,Math.min(b.getMaxX()-margin,p.getX()));
         double z=Math.max(b.getMinZ()+margin,Math.min(b.getMaxZ()-margin,p.getZ()));
-        if(safeTeleport(p,x,z)){tag(p).putBoolean("Outside",false);return;}
+        if(safeTeleport(p,x,z)&&!outside(p)){tag(p).putBoolean("Outside",false);return;}
         // A destroyed return point must not strand the player outside: search nearby solid ground.
         for(int radius=2;radius<=16;radius+=2)for(int side=0;side<8;side++){
             double xx=x+Math.cos(side*Math.PI/4)*radius,zz=z+Math.sin(side*Math.PI/4)*radius;
-            if(b.isWithinBounds(new BlockPos((int)Math.floor(xx),0,(int)Math.floor(zz)))&&safeTeleport(p,xx,zz)){tag(p).putBoolean("Outside",false);return;}
+            if(b.isWithinBounds(xx,zz)&&safeTeleport(p,xx,zz)&&!outside(p)){tag(p).putBoolean("Outside",false);return;}
         }
     }
     @SubscribeEvent(priority=EventPriority.HIGHEST) public static void borderDamage(LivingAttackEvent event){

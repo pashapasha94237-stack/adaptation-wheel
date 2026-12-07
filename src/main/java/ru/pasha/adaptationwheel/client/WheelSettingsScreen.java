@@ -34,11 +34,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import static ru.pasha.adaptationwheel.client.WheelUi.*;
 
 /** Built-in Forge settings entry point and editor. Each section has its own draft. */
-public final class WheelSettingsScreen extends Screen {
+public final class WheelSettingsScreen extends Screen implements AdaptationScreen.Child {
     private static final String KEY = "gui.adaptationwheel.options.";
     private static final String MODEL_KEY = "local_model.";
     private static final int ROW = 24, FIRST = 57, HOME_HEIGHT = 188;
@@ -46,6 +48,7 @@ public final class WheelSettingsScreen extends Screen {
     private final Screen parent;
     private final Scope scope;
     private final Map<String, String> original = new LinkedHashMap<>(), draft = new LinkedHashMap<>();
+    private final Set<String> conflicts = new LinkedHashSet<>();
     private final List<AbstractWidget> rows = new ArrayList<>();
     private final List<Label> labels = new ArrayList<>();
     private String folder = "", searchText = "";
@@ -60,6 +63,8 @@ public final class WheelSettingsScreen extends Screen {
     public WheelSettingsScreen(Screen parent) {
         this(parent, null);
     }
+
+    @Override public Screen menuParent() { return parent; }
 
     private WheelSettingsScreen(Screen parent, Scope scope) {
         super(scope == null ? text("title") : section(scope));
@@ -91,6 +96,7 @@ public final class WheelSettingsScreen extends Screen {
         addRenderableWidget(new Flat(right - 100, height - 30, 84, 20, Component.translatable("gui.back"), b -> onClose()));
         apply = addRenderableWidget(new Flat(right - 190, height - 30, 84, 20, text("apply"), b -> save()).accent());
         rows.clear();
+        if (scope.world && remainingTicks == 0) updateWorldValues(false);
         refresh();
     }
 
@@ -135,6 +141,28 @@ public final class WheelSettingsScreen extends Screen {
         for (Field field : scope.fields().values()) original.put(field.id(), field.current());
         draft.clear();
         draft.putAll(original);
+        conflicts.clear();
+    }
+
+    private boolean updateWorldValues(boolean afterConflict) {
+        if (!scope.spec.isLoaded()) return false;
+        boolean updated = false;
+        for (Field field : scope.fields().values()) {
+            String id = field.id();
+            String current = field.current(), before = original.get(id), pending = draft.get(id);
+            if (current.equals(before)) continue;
+            if (!Objects.equals(before, pending) && !current.equals(pending)) {
+                // Preserve the draft's compare-and-set baseline until the server rejects an Apply.
+                if (!afterConflict) continue;
+                conflicts.add(id);
+            } else {
+                draft.put(id, current);
+                conflicts.remove(id);
+            }
+            original.put(id, current);
+            updated = true;
+        }
+        return updated;
     }
 
     private void move(int amount) {
@@ -225,7 +253,7 @@ public final class WheelSettingsScreen extends Screen {
     private void setting(Field field, int y) {
         int w = Math.min(230, (right - left - 38) / 2), x = right - 16 - w;
         Component label = label(field);
-        labels.add(new Label(contextualLabel(field), y));
+        labels.add(new Label(contextualLabel(field), y, field));
         Object initial = field.value().getDefault();
         AbstractWidget widget;
         if (field.value() == WheelSkinConfig.SKIN) {
@@ -287,7 +315,22 @@ public final class WheelSettingsScreen extends Screen {
         else if (comment != null && !comment.isBlank()) tooltip.append("\n").append(Component.literal(comment));
         var range = field.spec().getRange();
         if (range != null) tooltip.append("\n").append(text("range", range.getMin(), range.getMax()));
+        String conflict = conflictField(field);
+        if (conflict != null) {
+            String serverValue = original.get(conflict).replace('\n', ' ');
+            if (serverValue.length() > 80) serverValue = serverValue.substring(0, 80) + "…";
+            tooltip.append("\n").append(text("conflict_value", serverValue));
+        }
         return tooltip;
+    }
+
+    private String conflictField(Field field) {
+        if (conflicts.contains(field.id())) return field.id();
+        if (field.value() == AdaptationConfig.SWORD_SPECIAL_MOBS) {
+            String multipliers = scope.field(AdaptationConfig.SWORD_MOB_MULTIPLIERS).id();
+            if (conflicts.contains(multipliers)) return multipliers;
+        }
+        return null;
     }
 
     private void openMobs(Field field) {
@@ -303,6 +346,7 @@ public final class WheelSettingsScreen extends Screen {
 
     private void change(Field field, String value) {
         draft.put(field.id(), value);
+        if (value.equals(original.get(field.id()))) conflicts.remove(field.id());
         status = null;
         updateButtons();
     }
@@ -428,8 +472,7 @@ public final class WheelSettingsScreen extends Screen {
     public static void worldUpdated(Scope scope) {
         var screen = net.minecraft.client.Minecraft.getInstance().screen;
         if (screen instanceof WheelSettingsScreen settings && settings.scope == scope
-                && settings.remainingTicks == 0 && settings.draft.equals(settings.original)) {
-            settings.read();
+                && settings.remainingTicks == 0 && settings.updateWorldValues(false)) {
             settings.refresh();
         }
     }
@@ -440,6 +483,7 @@ public final class WheelSettingsScreen extends Screen {
         status = result;
         remainingTicks = 0;
         if (result == Result.SAVED) read();
+        if (result == Result.CONFLICT && scope.world) updateWorldValues(true);
         if (result == Result.SAVED && scope == Scope.LEARNING) LocalModelNotice.installIfEnabled(minecraft, approvedProfile);
         refresh();
     }
@@ -482,13 +526,15 @@ public final class WheelSettingsScreen extends Screen {
             if (modelInstallation != null) renderModelInstallation(g);
             int room = (right - left - 42) / 2;
             for (Label row : labels)
-                g.drawString(font, fit(font, row.title().getString(), room), left + 16, row.y() + 6, TEXT, false);
+                g.drawString(font, fit(font, row.title().getString(), room), left + 16, row.y() + 6,
+                        conflictField(row.field()) == null ? TEXT : WARN, false);
             g.drawCenteredString(font, text("page", page + 1, pageCount), width / 2, height - 49, MUTED);
             Component note = remainingTicks != 0 ? text("saving")
+                    : !conflicts.isEmpty() && (status == Result.CONFLICT || status == null) ? text("world_conflict")
                     : status != null ? text("result." + status.name().toLowerCase(Locale.ROOT))
                     : !editable() ? text("read_only") : text(draft.equals(original) ? "current" : apply.active ? "draft" : "invalid_input");
             g.drawString(font, fit(font, note.getString(), right - left - 207), left + 16, height - 24,
-                    status == Result.SAVED ? GOOD : status != null ? WARN : MUTED, false);
+                    status == Result.SAVED ? GOOD : status != null || !conflicts.isEmpty() ? WARN : MUTED, false);
         }
         super.render(g, mx, my, partialTick);
     }
@@ -517,9 +563,9 @@ public final class WheelSettingsScreen extends Screen {
         g.drawString(font, fit(font, modelStatus.getString(), room), left + 16, FIRST + 10, color, false);
     }
 
-    private record Label(Component title, int y) {}
+    private record Label(Component title, int y, Field field) {}
 
-    private final class RulesScreen extends Screen {
+    private final class RulesScreen extends Screen implements AdaptationScreen.Child {
         private final Field field;
         private MultiLineEditBox input;
         private String lines;
@@ -548,6 +594,7 @@ public final class WheelSettingsScreen extends Screen {
         }
 
         @Override public void onClose() { minecraft.setScreen(WheelSettingsScreen.this); }
+        @Override public Screen menuParent() { return WheelSettingsScreen.this; }
         @Override public void tick() { input.tick(); }
         @Override public boolean isPauseScreen() { return false; }
 

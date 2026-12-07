@@ -1,6 +1,7 @@
 package ru.pasha.adaptationwheel.server;
 
 import com.google.gson.Gson;
+import com.google.common.collect.MapMaker;
 import java.util.*;
 import net.minecraft.nbt.*;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,17 +21,18 @@ import ru.pasha.adaptationwheel.core.*;
 /** Native observations, boss/sequence memory and measured protection checks. */
 public final class CombatObserver {
     private static final Gson JSON=new Gson();
-    private static final Map<ServerPlayer,CombatKnowledge> KNOWLEDGE=new WeakHashMap<>();
-    private static final Map<ServerPlayer,HealthFrame> FRAMES=new WeakHashMap<>();
-    private static final Map<ServerPlayer,Long> WARNED=new WeakHashMap<>();
+    // Entity.hashCode follows the mutable runtime id. Weak keys use object identity instead.
+    private static final Map<ServerPlayer,CombatKnowledge> KNOWLEDGE=new MapMaker().weakKeys().makeMap();
+    private static final Map<ServerPlayer,HealthFrame> FRAMES=new MapMaker().weakKeys().makeMap();
+    private static final Map<ServerPlayer,Long> WARNED=new MapMaker().weakKeys().makeMap();
     private record ActorIdentity(UUID uuid,net.minecraft.resources.ResourceLocation dimension,String key){}
-    private static final Map<Entity,ActorIdentity> ACTOR_IDS=new WeakHashMap<>();
+    private static final Map<Entity,ActorIdentity> ACTOR_IDS=new MapMaker().weakKeys().makeMap();
     private static final class Contact {
         final String key;final UUID actor,direct;final long tick;final DamageSource source;
         final Set<String> effects=new TreeSet<>();
         Contact(String key,DamageSource source,long tick){this.key=key;this.source=source;this.tick=tick;actor=source.getEntity().getUUID();direct=source.getDirectEntity()==null?null:source.getDirectEntity().getUUID();}
     }
-    private static final Map<ServerPlayer,Deque<Contact>> CONTACTS=new WeakHashMap<>();
+    private static final Map<ServerPlayer,Deque<Contact>> CONTACTS=new MapMaker().weakKeys().makeMap();
     private static final class HealthFrame {
         final long tick;final float health,absorption;float lowestHealth;boolean uncertain;final Set<String> immune=new HashSet<>();
         HealthFrame(ServerPlayer p){tick=p.serverLevel().getGameTime();health=lowestHealth=p.getHealth();absorption=p.getAbsorptionAmount();}

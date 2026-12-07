@@ -27,7 +27,8 @@ public final class FpsAdaptation {
     private static boolean loaded, checkedApi, bridgeFailed, boostApplied;
     private static Method boostSetter;
     private static long lastSaved, turnStarted;
-    private static int measuredFps;
+    private static int measuredFps, sampledBatteryCap=-1;
+    private static boolean settlingBatteryCap;
     private static float turnFrom, turnTarget;
     private static final ClassicWheelMotion.StageQueue CLASSIC_TURNS = new ClassicWheelMotion.StageQueue();
     private static WheelEntry cachedEntry;
@@ -46,23 +47,37 @@ public final class FpsAdaptation {
         Minecraft mc=Minecraft.getInstance();
         if(mc.player==null || mc.level==null || mc.screen!=null || mc.getOverlay()!=null
                 || mc.isPaused() || !mc.isWindowActive() || !mc.player.isAlive() || mc.player.isSpectator()) return false;
-        // The battery adaptation caps frames on purpose; that cap is not low FPS to adapt to.
-        if(SenseClient.limitingFrames()) return false;
         var state=ClientWheelState.get(mc.player.getId());
         return state!=null && state.equipped() && state.enabled() && enabled();
     }
 
     public static void frame() {
         load();
+        boolean eligible=eligible();
         if(smokeNaturalStarted!=0) {
             smokeNaturalFrames++;
-            if(eligible()) smokeNaturalEligibleFrames++;
+            if(eligible) smokeNaturalEligibleFrames++;
         }
-        if(!eligible()) { pauseWindow(); return; }
+        if(!eligible) { pauseWindow(); return; }
+        int batteryCap=SenseClient.appliedFrameLimit();
+        if(batteryCap!=sampledBatteryCap) {
+            pauseWindow();
+            sampledBatteryCap=batteryCap;
+            settlingBatteryCap=batteryCap>0;
+        }
         long now=System.nanoTime();
         var measurement=FRAMES.frame(now);
         if(measurement==null) return;
         if(!measurement.valid()) { STATE.interruptQualification();refreshEntry();return; }
+        // Applying and saving a new limiter can slow the first render window. Ignore it,
+        // then allow sustained low FPS below the cap with one frame of measurement tolerance.
+        if(settlingBatteryCap || batteryCap>0 && measurement.fps()>=batteryCap-1.0) {
+            settlingBatteryCap=false;
+            measuredFps=(int)Math.round(measurement.fps());
+            STATE.interruptQualification();
+            refreshEntry();
+            return;
+        }
         acceptMeasurement(measurement.fps(),measurement.seconds(),now);
     }
 
@@ -174,7 +189,7 @@ public final class FpsAdaptation {
     }
     public static void logout() {
         if(loaded) save();
-        applyBoost(false); pauseWindow(); measuredFps=0;
+        applyBoost(false); pauseWindow(); measuredFps=0; sampledBatteryCap=-1; settlingBatteryCap=false;
         STATE.interruptQualification();refreshEntry();
         if(loaded) turnFrom=turnTarget=STATE.level()*Mth.PI/4;
         CLASSIC_TURNS.reset(loaded ? STATE.level()*ClassicWheelMotion.STEP : 0);

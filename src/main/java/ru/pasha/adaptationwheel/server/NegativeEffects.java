@@ -160,7 +160,8 @@ public final class NegativeEffects {
         if(!AdaptationEvents.active(p) || !p.isAlive()) return;
         if(p.getFoodData().getFoodLevel()<=6) ensureStarted(p,AdaptationProfile.HUNGER_KEY);
         if(p.getTicksFrozen()>0) ensureStarted(p,AdaptationProfile.COLD_KEY);
-        if(DarknessLight.isDark(p)) ensureStarted(p,AdaptationProfile.DARK_KEY);
+        if(AdaptationEvents.state(p).categoryEnabled(AdaptationProfile.DARK_KEY) && DarknessLight.isDark(p))
+            ensureStarted(p,AdaptationProfile.DARK_KEY);
     }
     private static void maintainVision(ServerPlayer p,boolean wanted) {
         VisionLease lease=visionLease(p);

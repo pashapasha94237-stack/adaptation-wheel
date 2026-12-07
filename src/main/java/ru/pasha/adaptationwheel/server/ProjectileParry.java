@@ -3,6 +3,7 @@ package ru.pasha.adaptationwheel.server;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.WeakHashMap;
+import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -13,6 +14,7 @@ import net.minecraft.world.entity.projectile.AbstractHurtingProjectile;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.entity.projectile.ThrownTrident;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -56,8 +58,12 @@ public final class ProjectileParry {
         Vec3 target=attacker.position().add(0,attacker.getBbHeight()*.65,0);
         double speed=Math.max(.6,Math.min(4,shot.getDeltaMovement().length()));
         Vec3 returned=target.subtract(point).normalize().scale(speed);
+        GuidedShots.reflected(shot);
         if(shot instanceof AbstractArrow) {
-            applyReflection(shot,player,point,Vec3.ZERO);
+            // Vanilla uses the owner for both Loyalty's return and trident pickup.
+            Entity owner=shot instanceof ThrownTrident trident && trident.getEntityData().get(TridentData.LOYALTY)>0
+                    ?attacker:player;
+            applyReflection(shot,owner,point,Vec3.ZERO);
             HELD.put(shot,new Release(player.level().getGameTime()+2,returned,shot.isNoGravity()));
             shot.setNoGravity(true);
         } else applyReflection(shot,player,point,returned);
@@ -71,6 +77,8 @@ public final class ProjectileParry {
     public static Vec3 contact(Projectile shot,Player defender) {
         // FishingHook.setOwner also changes the player's active fishing line.
         if(shot instanceof FishingHook)return null;
+        if(shot instanceof ThrownTrident trident && trident.isNoPhysics())return null;
+        if(shot.getOwner() instanceof Player shooter && !shooter.canHarmPlayer(defender))return null;
         Vec3 velocity=shot.getDeltaMovement();
         if(velocity.dot(defender.getLookAngle())>=-.01)return null;
         Vec3 start=shot.position();
@@ -86,9 +94,14 @@ public final class ProjectileParry {
                 shot.getBoundingBox().expandTowards(velocity).inflate(1),
                 entity -> entity!=defender && VanillaCollision.canHit(shot,entity));
         if(hit==null)return point;
-        if(shot instanceof AbstractArrow && shot.getOwner() instanceof Player shooter
-                && hit.getEntity() instanceof Player target && !shooter.canHarmPlayer(target))return point;
+        if(shot instanceof AbstractArrow && shot.getOwner() instanceof Player archer
+                && hit.getEntity() instanceof Player target && !archer.canHarmPlayer(target))return point;
         return null;
+    }
+
+    private static final class TridentData {
+        private static final EntityDataAccessor<Byte> LOYALTY=
+                ObfuscationReflectionHelper.getPrivateValue(ThrownTrident.class,null,"f_37558_");
     }
 
     private static final class VanillaCollision {

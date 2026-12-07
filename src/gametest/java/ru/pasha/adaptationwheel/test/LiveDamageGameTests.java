@@ -80,6 +80,7 @@ public final class LiveDamageGameTests {
             String key=ru.pasha.adaptationwheel.server.DamageCategories.forEntity(mob);
             p.hurt(source,1);tick(p);
             for(int hits=1;hits<=6;hits++) {
+                p.invulnerableTime=0;
                 p.hurt(p.damageSources().mobAttack(mob),1);tick(p);
                 var state=AdaptationEvents.state(p);
                 var e=state.snapshots().stream().filter(v->v.key().equals(key)).findFirst().orElseThrow();
@@ -114,7 +115,7 @@ public final class LiveDamageGameTests {
         check(h,Math.abs(elapsed.work()-initial-26)<1e-7,"One real second consumes 1.30 adaptation seconds");h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=60)
-    public static void actualPlayerDamageAndCooldownHitsAccelerate(GameTestHelper h) {
+    public static void onlyActualPlayerDamageAccelerates(GameTestHelper h) {
         ServerPlayer p=player(h);
         var zombie=EntityType.ZOMBIE.create(h.getLevel());
         var source=p.damageSources().mobAttack(zombie);
@@ -123,16 +124,16 @@ public final class LiveDamageGameTests {
         float health=p.getHealth();
         for(int i=1;i<=4;i++) {
             p.hurt(p.damageSources().mobAttack(zombie),1);tick(p);
-            check(h,entry(p).hits()==i,"Real cooldown hit must add exactly one bonus: "+i+" actual="+entry(p).hits());
-            check(h,Math.abs(entry(p).speed()-(1+.3*i))<1e-8,"Real hit increases timer rate");
+            check(h,entry(p).hits()==0,"Rejected cooldown attacks earn no bonus");
+            check(h,Math.abs(entry(p).speed()-1.0)<1e-8,"Rejected attack leaves the timer rate unchanged");
         }
-        check(h,p.getHealth()==health,"Cooldown hits accelerate without subtracting health");
+        check(h,p.getHealth()==health,"Cooldown attempts did not subtract health");
         p.invulnerableTime=0;p.hurt(source,1);tick(p);
-        check(h,entry(p).hits()==5,"A health-damaging hit is counted once across all events");
+        check(h,entry(p).hits()==1,"A health-damaging hit is counted once across all events");
         h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=60)
-    public static void actualBossImmuneHitsAccelerateExistence(GameTestHelper h) {
+    public static void bossImmuneHitsKeepExistenceRunningAtBaseSpeed(GameTestHelper h) {
         ServerPlayer p=player(h);var zombie=EntityType.ZOMBIE.create(h.getLevel());
         zombie.getAttribute(Attributes.MAX_HEALTH).setBaseValue(200);zombie.setHealth(200);
         var state=AdaptationEvents.state(p);state.hit(Z,true);
@@ -140,12 +141,12 @@ public final class LiveDamageGameTests {
         float health=p.getHealth();
         for(int i=1;i<=3;i++) {
             p.hurt(p.damageSources().mobAttack(zombie),3);tick(p);
-            check(h,entry(p).hits()==i,"Fully blocked boss attack accelerates fifth stage once");
+            check(h,entry(p).running() && entry(p).hits()==0,"A fully blocked repeat leaves the fifth stage at base speed");
         }
         check(h,p.getHealth()==health,"Boss immunity remains intact");h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=60)
-    public static void canceledModContactsStillAccelerateKnownSources(GameTestHelper h) {
+    public static void canceledModContactsDoNotAccelerateKnownSources(GameTestHelper h) {
         ServerPlayer p=player(h);var zombie=EntityType.ZOMBIE.create(h.getLevel());
         var source=p.damageSources().mobAttack(zombie);
         var canceledFirst=new LivingAttackEvent(p,source,2);canceledFirst.setCanceled(true);
@@ -156,7 +157,7 @@ public final class LiveDamageGameTests {
         for(int i=1;i<=3;i++) {
             var blocked=new LivingAttackEvent(p,source,2);blocked.setCanceled(true);
             MinecraftForge.EVENT_BUS.post(blocked);tick(p);
-            check(h,entry(p).hits()==i,"Known attack blocked by another mod still adds 30 percent");
+            check(h,entry(p).hits()==0,"An attack blocked by another mod grants no bonus");
         }
         check(h,p.getHealth()==health,"Contact bonus does not introduce damage");h.succeed();
     }

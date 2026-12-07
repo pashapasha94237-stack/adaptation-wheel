@@ -9,6 +9,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import ru.pasha.adaptationwheel.AdaptationWheel;
+import ru.pasha.adaptationwheel.item.ExterminationSwordItem;
 import ru.pasha.adaptationwheel.server.ProjectileParry;
 
 /** Authoritative entity state updates; the ordinary projectile renderer remains untouched. */
@@ -29,7 +30,7 @@ public final class ClientProjectileParry {
     public static void predictedImpact(ProjectileImpactEvent event) {
         if(!event.getProjectile().level().isClientSide || !(event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult hit)
                 || !(hit.getEntity() instanceof net.minecraft.world.entity.player.Player player)
-                || !player.isUsingItem() || !player.getUseItem().is(AdaptationWheel.EXTERMINATION_SWORD.get()))return;
+                || !ExterminationSwordItem.isParrying(player))return;
         var state=ClientWheelState.get(player.getId());var owner=event.getProjectile().getOwner();
         if(state==null || !state.enabled() || !state.equipped() || !(owner instanceof net.minecraft.world.entity.LivingEntity) || owner==player)return;
         String key=ru.pasha.adaptationwheel.server.DamageCategories.forEntity((net.minecraft.world.entity.LivingEntity)owner);

@@ -4,9 +4,12 @@ import java.util.*;
 
 /** Local case memory. It can transfer a category, never stages or immunity. */
 public final class LearnedPatterns {
-    public record Example(String key,String owner,String direct,String effects,String phase,AdaptationProfile profile){
+    public record Example(String key,String owner,String direct,String effects,String phase,AdaptationProfile profile,String definition){
         public Example(String key,String owner,String direct,String effects,AdaptationProfile profile){this(key,owner,direct,effects,"",profile);}
-        public Example{key=bounded(key,256);owner=bounded(owner,128);direct=bounded(direct,128);effects=bounded(effects,256);phase=bounded(phase,64);Objects.requireNonNull(profile);}
+        public Example(String key,String owner,String direct,String effects,String phase,AdaptationProfile profile){
+            this(key,owner,direct,effects,phase,profile,"");
+        }
+        public Example{key=bounded(key,256);owner=bounded(owner,128);direct=bounded(direct,128);effects=bounded(effects,256);definition=bounded(definition,256);Objects.requireNonNull(profile);}
     }
     public record Match(AdaptationProfile profile,int confidence,int support){}
     private record Votes(AdaptationProfile profile,int count,boolean conflict){}
@@ -23,7 +26,9 @@ public final class LearnedPatterns {
         examples.put(example.key(),example);dirty=true;
     }
     /** A definition changed: what was learned from it is no longer known to be true. */
-    public void forget(Set<String> keys){if(examples.keySet().removeAll(keys))dirty=true;}
+    public void forget(Set<String> keys){
+        if(examples.values().removeIf(example->keys.contains(example.key())||keys.contains(example.definition())))dirty=true;
+    }
     /** Closest evidence first, each level less sure. A disagreement at any level abstains: those abilities differ, so nothing carries over. */
     public Match infer(Example query){
         if(query.owner().isBlank()||!telling(query))return null;

@@ -1,5 +1,6 @@
 package ru.pasha.adaptationwheel.client;
 
+import it.unimi.dsi.fastutil.booleans.BooleanConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -38,11 +39,22 @@ final class LocalModelNotice {
         var format = NumberFormat.getNumberInstance(Locale.forLanguageTag(mc.getLanguageManager().getSelected().replace('_', '-')));
         format.setMaximumFractionDigits(1);
         String gigabytes = format.format((profile.bytes + 40_000_000L) / 1_000_000_000.0);
-        mc.setScreen(new ConfirmScreen(approved -> {
+        mc.setScreen(new DownloadConfirmation(parent, approved -> {
             mc.setScreen(parent);
             answer.accept(approved);
-        }, Component.translatable(KEY + "title"), Component.translatable(KEY + "body", profile.label, gigabytes),
-                Component.translatable(KEY + "accept"), Component.translatable("gui.cancel")));
+        }, Component.translatable(KEY + "body", profile.label, gigabytes)));
+    }
+
+    private static final class DownloadConfirmation extends ConfirmScreen implements AdaptationScreen.Child {
+        private final Screen parent;
+
+        private DownloadConfirmation(Screen parent, BooleanConsumer answer, Component message) {
+            super(answer, Component.translatable(KEY + "title"), message,
+                    Component.translatable(KEY + "accept"), Component.translatable("gui.cancel"));
+            this.parent = parent;
+        }
+
+        @Override public Screen menuParent() { return parent; }
     }
 
     static void installIfEnabled(Minecraft mc, LocalModelProfile approvedProfile) {

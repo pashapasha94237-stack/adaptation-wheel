@@ -181,7 +181,7 @@ public final class ClassifierGameTests {
         check(h,analyzed(p,"damage:minecraft:sting",AdaptationProfile.PHYSICAL,"registry.physical"),"A bee's sting is physical by vanilla's own definition, not a projectile by its name");
         check(h,analyzed(p,"mob:minecraft:bee",AdaptationProfile.PHYSICAL,"registry.physical"),"The bee itself is learned from its sting");
         p.damage(h.getLevel().damageSources().inWall(),1);tick(p);
-        check(h,analyzed(p,"damage:minecraft:in_wall",AdaptationProfile.SUFFOCATION,"registry.suffocation"),"Suffocating in a wall is known, not a name guess");
+        check(h,analyzed(p,"damage:minecraft:drown",AdaptationProfile.SUFFOCATION,"registry.suffocation"),"Suffocation in a wall is recognized and uses the shared row");
         var tagged=holder(h,"tagged_unknown");
         check(h,DamageCategories.tagProfiles(tagged).equals(java.util.EnumSet.of(AdaptationProfile.MAGIC)),"forge:curse names magic; testmod:fire_resistant_to is a relation and is ignored");
         check(h,DamageCategories.profile(tagged)==AdaptationProfile.MAGIC,"The catalogue uses the tag's category");
@@ -433,7 +433,7 @@ public final class ClassifierGameTests {
         for(int i=0;i<10;i++)SmartAttackAnalyzer.observe(hot,key,false,AdaptationProfile.FIRE,lava,1,1);
         check(h,SmartAttackAnalyzer.memory(hot,key).peakRisk()>SmartAttackAnalyzer.memory(calm,key).peakRisk()*3,"Ten quick small hits are a pace, not ten harmless hits");
         TestPlayer master=new TestPlayer(h.getLevel());var state=AdaptationEvents.state(master);
-        state.setStage("damage:minecraft:in_fire",4,AdaptationProfile.FIRE);state.setStage("damage:minecraft:on_fire",4,AdaptationProfile.FIRE);
+        state.setStage("damage:minecraft:fireball",4,AdaptationProfile.FIRE);state.setStage("damage:examplemod:flame_breath",4,AdaptationProfile.FIRE);
         SmartAttackAnalyzer.observe(master,key,false,AdaptationProfile.FIRE,lava,1,1);
         int plain=AdaptationEvents.state(calm).snapshot(key).analyzedDurations().first(),same=state.snapshot(key).analyzedDurations().first();
         check(h,same==plain,"Experience never shortens a stage: "+plain+" -> "+same);
@@ -443,7 +443,7 @@ public final class ClassifierGameTests {
         AdaptationTimings.setElementExperience(false);
         try{
             TestPlayer off=new TestPlayer(h.getLevel());var offState=AdaptationEvents.state(off);
-            offState.setStage("damage:minecraft:in_fire",4,AdaptationProfile.FIRE);offState.setStage("damage:minecraft:on_fire",4,AdaptationProfile.FIRE);
+            offState.setStage("damage:minecraft:fireball",4,AdaptationProfile.FIRE);offState.setStage("damage:examplemod:flame_breath",4,AdaptationProfile.FIRE);
             SmartAttackAnalyzer.observe(off,key,false,AdaptationProfile.FIRE,lava,1,1);
             check(h,offState.experiencePercent(key)==0&&offState.snapshot(key).analyzedDurations().first()==plain,"The switch turns experience off");
         }finally{AdaptationTimings.setElementExperience(true);}

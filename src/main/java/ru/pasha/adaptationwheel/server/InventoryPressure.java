@@ -20,9 +20,9 @@ public final class InventoryPressure {
     private InventoryPressure(){}
 
     /** Preserve hotbar order and NBT identity. Never discard an item. */
-    public static int compact(ServerPlayer p){
+    public static long compact(ServerPlayer p){
         if(!MetaServer.active(p,MetaMechanic.POCKET)||AdaptationEvents.state(p).stage(MetaMechanic.POCKET.key)<2||p.containerMenu!=p.inventoryMenu)return 0;
-        var inv=p.getInventory();int moved=0;
+        var inv=p.getInventory();long moved=0;
         for(int to=9;to<36;to++){
             ItemStack dst=inv.getItem(to);if(dst.isEmpty()||!dst.isStackable())continue;
             int limit=StackLimits.item(dst,inv);

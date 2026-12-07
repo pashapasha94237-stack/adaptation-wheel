@@ -6,6 +6,7 @@ function initializeCoreMod(){
  var List=Java.type('org.objectweb.asm.tree.InsnList'),Var=Java.type('org.objectweb.asm.tree.VarInsnNode'),Call=Java.type('org.objectweb.asm.tree.MethodInsnNode');
  var H='ru/pasha/adaptationwheel/server/MovementAdaptations',ENTITY='net/minecraft/world/entity/Entity',PLAYER='net/minecraft/world/entity/player/Player';
  var VEC='net/minecraft/world/phys/Vec3',LEVEL='net/minecraft/world/level/Level',POS='net/minecraft/core/BlockPos',BUCKET='net/minecraft/world/item/BucketItem';
+ var STACK='net/minecraft/world/item/ItemStack';
  function named(name,official,srg){return name===official||name===srg||name===A.mapMethod(srg);}
  function method(m,official,srg,desc){return m.desc===desc&&named(m.name,official,srg);}
  function each(m,visit){var all=m.instructions.toArray();for(var i=0;i<all.length;i++)visit(all[i]);}
@@ -40,8 +41,23 @@ function initializeCoreMod(){
   // Forge asks FluidType.isVaporizedOnPlacement first (bucket with contents), vanilla's DimensionType.ultraWarm() after it.
   // Both results go through fizzles(boolean,Player,Level,BlockPos,BucketItem); locals 0..3 are this, player, level, pos.
   'movement_nether_water':{target:{type:'CLASS',name:'net.minecraft.world.item.BucketItem'},transformer:function(node){
-   var desc='(L'+PLAYER+';L'+LEVEL+';L'+POS+';Lnet/minecraft/world/phys/BlockHitResult;Lnet/minecraft/world/item/ItemStack;)Z';
-   for(var i=0;i<node.methods.size();i++){var m=node.methods.get(i);if(m.name!=='emptyContents'||m.desc!==desc)continue;
+   var emptyDesc='(L'+PLAYER+';L'+LEVEL+';L'+POS+';Lnet/minecraft/world/phys/BlockHitResult;L'+STACK+';)Z';
+   var useDesc='(L'+LEVEL+';L'+PLAYER+';Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResultHolder;';
+   var pickupDesc='(Lnet/minecraft/world/level/LevelAccessor;L'+POS+';Lnet/minecraft/world/level/block/state/BlockState;)L'+STACK+';';
+   for(var i=0;i<node.methods.size();i++){var m=node.methods.get(i);
+    if(method(m,'use','m_7203_',useDesc)){
+     each(m,function(n){
+      if(n.getOpcode()!==O.INVOKEINTERFACE||n.owner!=='net/minecraft/world/level/block/BucketPickup'
+          ||n.desc!==pickupDesc||!named(n.name,'pickupBlock','m_142598_'))return;
+      // The exact position passed to pickupBlock is the local loaded before its BlockState argument.
+      var stateLoad=n.getPrevious(),posLoad=stateLoad.getPrevious(),levelLoad=posLoad.getPrevious();
+      if(stateLoad.getOpcode()!==O.ALOAD||posLoad.getOpcode()!==O.ALOAD
+          ||levelLoad.getOpcode()!==O.ALOAD||levelLoad.var!==1)return;
+      after(m,n,[new Var(O.ALOAD,1),new Var(O.ALOAD,posLoad.var),
+       new Call(O.INVOKESTATIC,H,'pickedUp','(L'+STACK+';L'+LEVEL+';L'+POS+';)L'+STACK+';',false)]);
+     });
+    }
+    if(m.name!=='emptyContents'||m.desc!==emptyDesc)continue;
     each(m,function(n){
      if(n.getType()!==Node.METHOD_INSN||n.getOpcode()!==O.INVOKEVIRTUAL)return;
      var warm=n.owner==='net/minecraft/world/level/dimension/DimensionType'&&n.desc==='()Z'&&(n.name==='ultraWarm'||n.name==='f_63857_'||n.name===A.mapMethod('f_63857_'));

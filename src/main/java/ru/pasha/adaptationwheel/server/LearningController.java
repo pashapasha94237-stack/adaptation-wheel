@@ -1,5 +1,6 @@
 package ru.pasha.adaptationwheel.server;
 
+import com.google.common.collect.MapMaker;
 import com.google.gson.Gson;
 import com.mojang.logging.LogUtils;
 import java.io.*;
@@ -28,7 +29,7 @@ public final class LearningController {
     private static final String ROOT="adaptationwheel_learning",FLAVOR=readPretrained()?"trained":"untrained";
     private static final int SCHEMA=1;
     private static final List<ResearchMemory.Fact> SEEDS=readSeeds();
-    private static final Map<ServerPlayer,Context> MODELS=new WeakHashMap<>();
+    private static final Map<ServerPlayer,Context> MODELS=new MapMaker().weakKeys().makeMap();
     private record Definitions(int revision,String fingerprint,Map<String,String> rows){}
     private static final Map<MinecraftServer,Definitions> DEFINITIONS=new WeakHashMap<>();
     private static final ConcurrentMap<Path,Archive> PENDING=new ConcurrentHashMap<>();
@@ -77,12 +78,10 @@ public final class LearningController {
             Archive archive;try{archive=c.loading.join();}catch(CompletionException ignored){archive=null;}c.loading=null;
             if(archive!=null){
                 var imported=ResearchMemory.restore(archive.facts(),archive.samples());var metadata=archive.metadata()==null?List.<ResearchMemory.Context>of():archive.metadata();
-                if(!c.fingerprint.equals(archive.fingerprint())){
-                    var changed=changed(archive.definitions(),c.definitions);
-                    imported=withoutStaleDefinitions(imported,new HashSet<>(metadata),changed);
-                    if(changed!=null)for(var row:metadata)if(!changed.contains(row.key()))c.metadata.add(row);
-                }
-                else c.metadata.addAll(metadata);
+                var changed=c.fingerprint.equals(archive.fingerprint())
+                        ?Set.<String>of():changed(archive.definitions(),c.definitions);
+                imported=withoutStaleDefinitions(imported,new HashSet<>(metadata),changed);
+                if(changed!=null)for(var row:metadata)if(!changed.contains(row.key()))c.metadata.add(row);
                 c.model=ResearchMemory.merge(c.model,imported);c.dirty=c.archiveDirty=true;
             }
         }
@@ -103,6 +102,7 @@ public final class LearningController {
         if(c.worldRevision!=revision)invalidateWorldFacts(p,c,revision);
     }
     private static boolean dependsOnDefinitions(String source){return source.startsWith("world:")||source.startsWith("registry:")||source.startsWith("live:registry.")||source.equals("live:compat.known");}
+    static boolean definitionBacked(String reason){return reason.startsWith("registry.")||reason.equals("compat.known");}
     /** Keys whose definition differs, each also under its canonical name. Null: there is nothing to compare with, so all of it counts as changed. */
     public static Set<String> changed(Map<String,String> old,Map<String,String> now){
         if(old==null||now==null||now.isEmpty())return null;
@@ -115,25 +115,40 @@ public final class LearningController {
     private static boolean stale(ResearchMemory.Fact fact,Set<String> changed){
         // Saves from before 4.43 also carry "harmful effect" as a fact, which hid the prepared element of that effect.
         if(changed==null)return dependsOnDefinitions(fact.source())||fact.source().equals("live:native.harmful_effect");
-        return dependsOnDefinitions(fact.source())&&changed.contains(fact.key());
+        if(!dependsOnDefinitions(fact.source()))return false;
+        // A legacy alias has no source definition, even when its saved fingerprint is current.
+        if(fact.definition().isEmpty()&&(fact.key().startsWith("attack:")||fact.key().startsWith("mob:")))return true;
+        return changed.contains(fact.key())||changed.contains(fact.definition());
     }
     public static ResearchMemory withoutStaleDefinitions(ResearchMemory model,Set<ResearchMemory.Context> metadata,Set<String> changed){
-        var staleKeys=new HashSet<String>();for(var fact:model.facts())if(stale(fact,changed))staleKeys.add(fact.key());
-        var facts=model.facts().stream().filter(f->!stale(f,changed)).toList();
+        var staleKeys=new HashSet<String>();
+        var facts=new ArrayList<ResearchMemory.Fact>();
+        for(var fact:model.facts()){
+            if(stale(fact,changed))staleKeys.add(fact.key());
+            else facts.add(fact);
+        }
+        if(staleKeys.isEmpty()&&(metadata.isEmpty()||changed!=null&&changed.isEmpty()))return model;
         var samples=model.samples().stream().map(s->metadata.contains(s.context())&&(changed==null||changed.contains(s.context().key()))||staleKeys.contains(s.context().key())
                 ?new ResearchMemory.Sample(s.context(),s.profile(),s.observations(),0,s.contradictions(),s.meanRaw(),s.meanActual(),s.meanFraction()):s).toList();
         return ResearchMemory.restore(facts,samples);
     }
     private static void invalidateWorldFacts(ServerPlayer p,Context c,int revision){
         var current=definitions(p.server,revision);
-        if(!current.fingerprint().equals(c.fingerprint)){
-            var changed=changed(c.definitions,current.rows());
-            c.model=withoutStaleDefinitions(c.model,c.metadata,changed);
+        boolean definitionsChanged=!current.fingerprint().equals(c.fingerprint);
+        if(definitionsChanged||c.worldRevision==-1){
+            var changed=definitionsChanged?changed(c.definitions,current.rows()):Set.<String>of();
+            var validated=withoutStaleDefinitions(c.model,c.metadata,changed);
             // A removed fact may have been hiding a prepared one.
-            for(var fact:SEEDS)c.model.learnFact(fact);
-            if(changed==null)c.metadata.clear();else c.metadata.removeIf(row->changed.contains(row.key()));
-            c.fingerprint=current.fingerprint();c.definitions=current.rows();c.dirty=true;
-            SmartAttackAnalyzer.invalidatePatterns(p,changed);
+            if(validated!=c.model){
+                c.model=validated;
+                for(var fact:SEEDS)c.model.learnFact(fact);
+                c.dirty=true;
+            }
+            if(definitionsChanged){
+                if(changed==null)c.metadata.clear();else c.metadata.removeIf(row->changed.contains(row.key()));
+                c.fingerprint=current.fingerprint();c.definitions=current.rows();c.dirty=true;
+                SmartAttackAnalyzer.invalidatePatterns(p,changed);
+            }
         }
         c.worldRevision=revision;
     }
@@ -143,11 +158,13 @@ public final class LearningController {
         return observe(p,identity,decision,raw,actual,identity.key());
     }
     public static ResearchMemory.Proposal observe(ServerPlayer p,ResearchMemory.Context identity,
-            AdaptationAnalysis.Decision decision,double raw,double actual,String ability){
+            AdaptationAnalysis.Decision decision,double raw,double actual,String definition){
         Context c=context(p);
+        String ability=DamageCategories.canonicalKey(definition);
         var canonical=new ResearchMemory.Context(ability,identity.owner(),identity.direct(),identity.effects(),identity.phase(),identity.range());
         if(acceptsObservations(p)){
             boolean trusted=LearnedPatterns.trusted(decision.reason(),decision.confidence());
+            boolean definitionBacked=definitionBacked(decision.reason());
             long tick=p.serverLevel().getGameTime();
             if(c.observedTick!=tick){c.observedTick=tick;c.observedThisTick.clear();}
             // At most one empirical sample per source/context/tick. Alias callbacks must not
@@ -155,12 +172,13 @@ public final class LearningController {
             // remain fully counted by the separate adaptation/acceleration engine.
             if(c.observedThisTick.add(canonical)){
                 c.model.observe(canonical,decision.profile(),trusted,raw,actual,p.getMaxHealth());
-                if(trusted){if(dependsOnDefinitions("live:"+decision.reason()))c.metadata.add(canonical);else c.metadata.remove(canonical);}
+                if(trusted){if(definitionBacked)c.metadata.add(canonical);else c.metadata.remove(canonical);}
                 var original=c.model.fact(identity.key());
                 if(!canonical.equals(identity)&&original!=null&&original.source().startsWith("seed:"))
                     c.model.observe(identity,decision.profile(),false,raw,actual,p.getMaxHealth());
             }
-            if(trusted)c.model.learnFact(new ResearchMemory.Fact(identity.key(),decision.profile(),decision.confidence(),"live:"+decision.reason()));
+            if(trusted)c.model.learnFact(new ResearchMemory.Fact(identity.key(),decision.profile(),decision.confidence(),
+                    "live:"+decision.reason(),definitionBacked?definition:""));
             c.dirty=true;
         }
         var proposed=c.model.infer(identity);

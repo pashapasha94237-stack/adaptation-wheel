@@ -62,6 +62,7 @@ public final class TimingConfigGameTests {
             AdaptationConfig.PROTECTION_PERCENT.get(3).set(80);reload(config);
             TestPlayer p=atCompletion(h.getLevel(),5);var state=AdaptationEvents.state(p);String key="mob:minecraft:warden";
             var boss=EntityType.WARDEN.create(h.getLevel());var source=p.damageSources().mobAttack(boss);
+            p.chargeSword();
             double work=state.snapshots().get(0).work();int hits=state.snapshots().get(0).hits();long revision=state.revision();
             AdaptationConfig.EXISTENCE_ENABLED.set(false);reload(config);
             var contact=new net.minecraftforge.event.entity.living.LivingAttackEvent(p,source,2);MinecraftForge.EVENT_BUS.post(contact);
@@ -151,6 +152,7 @@ public final class TimingConfigGameTests {
             check(h,p.getHealth()==15,"Zero percent protection leaves full damage");
             var boss=EntityType.WARDEN.create(h.getLevel());String bossKey=DamageCategories.forEntity(boss);state.hit(bossKey,true);
             while(state.stage(bossKey)<5)state.tick();check(h,state.isImmune(bossKey),"Existence stage retains guaranteed 100 percent protection");
+            p.chargeSword();
             check(h,AdaptationEvents.executeAdaptedBoss(p,boss),"Existence one-hit execution remains available");
             AdaptationConfig.PROTECTION_PERCENT.get(0).set(100);reload(config);
             TestPlayer dark=new TestPlayer(h.getLevel());var darkState=AdaptationEvents.state(dark);darkState.hit(AdaptationProfile.DARK_KEY,false);
@@ -354,5 +356,9 @@ public final class TimingConfigGameTests {
         TestPlayer(ServerLevel level){super(level,new GameProfile(UUID.randomUUID(),"ConfigWheelTest"));setPos(0,100,0);setHealth(20);setItemSlot(EquipmentSlot.HEAD,new ItemStack(AdaptationWheel.WHEEL.get()));}
         @Override public boolean isInvulnerableTo(net.minecraft.world.damagesource.DamageSource source){return false;}
         void damage(net.minecraft.world.damagesource.DamageSource source,float amount){super.actuallyHurt(source,amount);}
+        void chargeSword(){
+            setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(AdaptationWheel.EXTERMINATION_SWORD.get()));
+            attackStrengthTicker=100;
+        }
     }
 }

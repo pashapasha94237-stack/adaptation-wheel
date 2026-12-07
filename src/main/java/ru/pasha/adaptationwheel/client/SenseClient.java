@@ -59,7 +59,8 @@ public final class SenseClient {
     private SenseClient(){}
 
     /** True while the battery adaptation holds the frame limit down (the low-FPS adaptation must not mistake it for lag). */
-    public static boolean limitingFrames(){return FPS.applied()>=0;}
+    public static boolean limitingFrames(){return appliedFrameLimit()>=0;}
+    static int appliedFrameLimit(){return FPS.applied();}
     /** True while the battery adaptation holds the render distance down (memory pressure must not cut on top of it). */
     static boolean distanceCut(){return DISTANCE.applied()>=0;}
 
@@ -117,16 +118,12 @@ public final class SenseClient {
         if(stage>=1){if(ticks%10==0)hud=text();}else hud="";
     }
     private static int level(MetaMechanic m){return MetaClient.active(m)?MetaClient.stage(m):0;}
-    /** Lava that cannot hurt: Fire Resistance, or the wheel fully adapted to lava and to burning (server rule, from synced entries). */
+    /** Mirrors the server's lava sight condition with the synced shared entry. */
     private static boolean harmless(LocalPlayer p){
         if(p.hasEffect(MobEffects.FIRE_RESISTANCE))return true;
-        var state=ClientWheelState.get(p.getId());if(state==null)return false;
-        boolean lavaKnown=false,fireKnown=false;
-        for(var entry:state.entries()){
-            if(!entry.enabled()||entry.reduction()<100)continue;
-            if(entry.key().equals(SenseAdaptations.LAVA_KEY))lavaKnown=true;else if(entry.key().equals(SenseAdaptations.FIRE_KEY))fireKnown=true;
-        }
-        return lavaKnown&&fireKnown;
+        var state=ClientWheelState.get(p.getId());
+        return state!=null&&state.entries().stream().anyMatch(entry ->
+                entry.key().equals(SenseAdaptations.LAVA_KEY)&&entry.enabled()&&entry.reduction()>=100);
     }
     /** Changes made while an options screen is open belong to the player, and saving options there must not store ours. */
     private static boolean optionsScreen(Screen s){

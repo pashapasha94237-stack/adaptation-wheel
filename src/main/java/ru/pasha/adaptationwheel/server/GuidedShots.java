@@ -33,7 +33,16 @@ public final class GuidedShots {
     };
     private static final class Shot {
         final Entity entity;final ServerPlayer owner;final long born;Vec3 previous;UUID target;boolean hit,missed;long retry;
+        List<ProjectileImpactEvent> pendingImpacts;
         Shot(Entity entity,ServerPlayer owner){this.entity=entity;this.owner=owner;born=owner.serverLevel().getGameTime();previous=entity.position();}
+
+        boolean acceptedImpact(){
+            if(pendingImpacts==null)return false;
+            boolean accepted=pendingImpacts.stream().anyMatch(event->!event.isCanceled()
+                    && event.getImpactResult()!=ProjectileImpactEvent.ImpactResult.SKIP_ENTITY);
+            pendingImpacts=null;
+            return accepted;
+        }
     }
     private GuidedShots(){}
     public static void registerGunEvents(){
@@ -73,9 +82,32 @@ public final class GuidedShots {
             if(MetaServer.full(owner,MetaMechanic.MISSES))guide(shot);
         }
     }
-    @SubscribeEvent(priority=EventPriority.LOWEST,receiveCanceled=true) public static void impact(ProjectileImpactEvent e){if(e.getRayTraceResult() instanceof EntityHitResult)hit(e.getProjectile());}
+    @SubscribeEvent(priority=EventPriority.LOWEST,receiveCanceled=true)
+    public static void impact(ProjectileImpactEvent event){
+        if(!(event.getRayTraceResult() instanceof EntityHitResult))return;
+        Shot shot=trackedShot(event.getProjectile());
+        if(shot==null)return;
+        // Inspect the event at the next tick, after even later LOWEST listeners have run.
+        if(shot.pendingImpacts==null)shot.pendingImpacts=new ArrayList<>(1);
+        shot.pendingImpacts.add(event);
+    }
+    /** A parry takes over the flight that belonged to the original shooter. */
+    static void reflected(Projectile projectile){
+        if(!(projectile.level() instanceof ServerLevel level))return;
+        var shots=SHOTS.get(level);
+        if(shots==null)return;
+        shots.remove(projectile.getUUID());
+        if(shots.isEmpty())SHOTS.remove(level);
+    }
     @SubscribeEvent(priority=EventPriority.LOWEST,receiveCanceled=true) public static void damaged(LivingAttackEvent e){Entity direct=e.getSource().getDirectEntity();if(direct!=null)hit(direct);}
-    private static void hit(Entity entity){if(entity.level() instanceof ServerLevel level){var shots=SHOTS.get(level);if(shots!=null){var shot=shots.get(entity.getUUID());if(shot!=null)shot.hit=true;}}}
+    private static void hit(Entity entity){
+        Shot shot=trackedShot(entity);
+        if(shot!=null)shot.hit=true;
+    }
+    private static Shot trackedShot(Entity entity){
+        var shots=SHOTS.get(entity.level());
+        return shots==null?null:shots.get(entity.getUUID());
+    }
     private static boolean embedded(Entity entity){
         if(!(entity instanceof AbstractArrow))return false;
         try{return IN_GROUND.getBoolean(entity);}catch(IllegalAccessException ignored){return true;}
@@ -84,12 +116,13 @@ public final class GuidedShots {
         if(!(event.level instanceof ServerLevel level))return;var shots=SHOTS.get(level);if(shots==null)return;
         for(var iterator=shots.values().iterator();iterator.hasNext();){Shot shot=iterator.next();
             if(!shot.owner.isAlive()||shot.owner.level()!=level||level.getGameTime()<shot.born||level.getGameTime()-shot.born>LIFETIME||!MetaServer.active(shot.owner,MetaMechanic.MISSES)){iterator.remove();continue;}
+            if(shot.hit||shot.acceptedImpact()){iterator.remove();continue;}
             if(event.phase==TickEvent.Phase.START){
                 if(!shot.entity.isRemoved()&&!embedded(shot.entity)&&MetaServer.full(shot.owner,MetaMechanic.MISSES))guide(shot);
             }else{
-                if(!shot.hit&&!shot.missed&&!MetaServer.full(shot.owner,MetaMechanic.MISSES))observeMiss(shot);
+                if(!shot.missed&&!MetaServer.full(shot.owner,MetaMechanic.MISSES))observeMiss(shot);
                 shot.previous=shot.entity.position();
-                if(shot.hit||shot.entity.isRemoved()||embedded(shot.entity))iterator.remove();
+                if(shot.entity.isRemoved()||embedded(shot.entity))iterator.remove();
             }
         }
         if(shots.isEmpty())SHOTS.remove(level);

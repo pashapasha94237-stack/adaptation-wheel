@@ -15,13 +15,11 @@ import ru.pasha.adaptationwheel.core.MetaMechanic;
  * client ({@code client/SenseClient}); the battery adaptation is reported by the client and routed in MetaNetwork.
  */
 public final class SenseAdaptations {
-    /** Keys the wheel files lava under: the lava block itself and the burning it causes. */
-    public static final String LAVA_KEY="damage:minecraft:lava",FIRE_KEY="damage:minecraft:on_fire";
+    public static final String LAVA_KEY="damage:minecraft:lava";
     private SenseAdaptations(){}
-    /** Lava that cannot hurt this wearer: Fire Resistance, or the wheel is fully adapted to lava and to burning. */
+    /** Fire Resistance or full protection from the shared fire and lava adaptation. */
     public static boolean lavaIsHarmless(ServerPlayer p){
-        var state=AdaptationEvents.state(p);
-        return p.hasEffect(MobEffects.FIRE_RESISTANCE)||state.isImmune(LAVA_KEY)&&state.isImmune(FIRE_KEY);
+        return p.hasEffect(MobEffects.FIRE_RESISTANCE)||AdaptationEvents.state(p).isImmune(LAVA_KEY);
     }
     /** Pure parser of the {@code adaptationwheel.fakeBattery} test property: a charge 0..100, or -1 when absent or invalid. */
     public static int fakeCharge(String property){

@@ -6,10 +6,13 @@ import java.util.*;
 public final class ResearchMemory {
     public static final int COUNT_LIMIT=Integer.MAX_VALUE;
 
-    public record Fact(String key,AdaptationProfile profile,int confidence,String source) {
+    public record Fact(String key,AdaptationProfile profile,int confidence,String source,String definition) {
+        public Fact(String key,AdaptationProfile profile,int confidence,String source){
+            this(key,profile,confidence,source,"");
+        }
         public Fact {
             key=identity(key,256);Objects.requireNonNull(profile);
-            confidence=bound(confidence,100);source=text(source,128);
+            confidence=bound(confidence,100);source=text(source,128);definition=identity(definition,256);
         }
     }
     public record Context(String key,String owner,String direct,String effects,String phase,String range) {

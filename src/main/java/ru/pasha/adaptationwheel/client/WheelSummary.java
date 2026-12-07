@@ -193,5 +193,21 @@ final class WheelSummary {
             int middle = Math.max(170, width / 2);
             return new Layout(false, 122, 68, 50, 88, 140, middle, 13, width >= 480 ? 60 : 40);
         }
+
+        int recentHeader(int top) { return top + card + (dense ? 6 : 9); }
+        int recentPitch() { return dense ? 10 : 21; }
+        int recentTop(int top) { return recentHeader(top) + (dense ? 13 : 14); }
+
+        RecentRows recentRows(int top, int bottom, int events) {
+            int capacity = Math.max(0, (bottom - recentTop(top)) / recentPitch());
+            return new RecentRows(Math.min(events, capacity), capacity == 0 ? 0 : Math.max(0, events - capacity));
+        }
+    }
+
+    record RecentRows(int shown, int maxOffset) {
+        int offset(int current, double delta) {
+            double step = Math.copySign(Math.ceil(Math.abs(delta)), delta);
+            return (int) Math.max(0, Math.min(maxOffset, current - step));
+        }
     }
 }

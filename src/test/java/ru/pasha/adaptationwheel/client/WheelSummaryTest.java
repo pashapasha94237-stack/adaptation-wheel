@@ -18,7 +18,8 @@ public final class WheelSummaryTest {
         categories();
         ring();
         layout();
-        System.out.println("WheelSummaryTest: journal of this game, next stages and «ends first», categories and weak places, ring marks, summary layout over GUI sizes.");
+        recentScrolling();
+        System.out.println("WheelSummaryTest: journal of this game, next stages and «ends first», categories and weak places, ring marks, summary layout and recent scrolling.");
     }
 
     private static WheelJournal.Seen seen(String key, AdaptationProfile profile, int stage) {
@@ -160,6 +161,27 @@ public final class WheelSummaryTest {
             checked++;
         }
         check(checked > 1000, "Sizes checked");
+    }
+
+    private static void recentScrolling() {
+        MenuLayout wide = new MenuLayout(900, 265);
+        var compact = WheelSummary.Layout.of(wide.detailRight - wide.detailLeft, wide.compact);
+        int top = wide.detailTop + 21 + 18;
+        var eight = compact.recentRows(top, wide.detailBottom, 8);
+        check(eight.shown() == 6 && eight.maxOffset() == 2, "900×265 has six visible slots and two offscreen events");
+        int offset = eight.offset(0, -1);
+        check(offset == 1, "One scroll step shows the seventh event");
+        offset = eight.offset(offset, -0.5);
+        check(offset == 2 && offset + eight.shown() == 8, "The eighth event is reachable with a fractional scroll step");
+        check(eight.offset(offset, -3) == 2 && eight.offset(offset, 10) == 0, "Recent scroll clamps at both ends");
+        check(compact.recentRows(top, wide.detailBottom, 4).offset(offset, 0) == 0, "Shorter history restores the first row");
+        check(compact.recentRows(top, compact.recentTop(top), 8).maxOffset() == 0, "No scroll when there is no viewport");
+
+        MenuLayout narrow = new MenuLayout(462, 265);
+        var standalone = WheelSummary.Layout.of(narrow.right - narrow.left - 20, narrow.compact);
+        var full = standalone.recentRows(narrow.top + 22 + 18, narrow.statusY - 4, WheelJournal.LIMIT);
+        check(full.shown() > 0 && full.offset(0, -WheelJournal.LIMIT) + full.shown() == WheelJournal.LIMIT,
+                "The standalone summary can reach the oldest event in a full journal");
     }
 
     private static void check(boolean condition, String message) {

@@ -1,5 +1,6 @@
 package ru.pasha.adaptationwheel.server;
 
+import com.google.common.collect.MapMaker;
 import java.util.*;
 import net.minecraft.nbt.*;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -17,13 +18,20 @@ import static ru.pasha.adaptationwheel.core.AdaptationAnalysis.Evidence.*;
 
 /** Server-authoritative local inference from native facts; no network/model services. */
 public final class SmartAttackAnalyzer {
-    private static final Map<ServerPlayer,Map<String,AdaptationAnalysis.Memory>> MEMORIES=new WeakHashMap<>();
-    private static final Map<ServerPlayer,LearnedPatterns> PATTERNS=new WeakHashMap<>();
+    private static final Map<ServerPlayer,Map<String,AdaptationAnalysis.Memory>> MEMORIES=new MapMaker().weakKeys().makeMap();
+    private static final Map<ServerPlayer,LearnedPatterns> PATTERNS=new MapMaker().weakKeys().makeMap();
     private static final Map<UUID,Map<String,DamagePace>> PACE=new HashMap<>();
     private SmartAttackAnalyzer() {}
     private static LearnedPatterns patterns(ServerPlayer p){return PATTERNS.computeIfAbsent(p,player->{
         var rows=new ArrayList<LearnedPatterns.Example>();var list=player.getPersistentData().getCompound(AdaptationWheel.MOD_ID).getList("LearnedPatterns",Tag.TAG_COMPOUND);
-        for(int i=0;i<list.size();i++){var t=list.getCompound(i);try{rows.add(new LearnedPatterns.Example(t.getString("Key"),t.getString("Owner"),t.getString("Direct"),t.getString("Effects"),t.getString("Phase"),AdaptationProfile.valueOf(t.getString("Profile"))));}catch(IllegalArgumentException ignored){}}
+        for(int i=0;i<list.size();i++){
+            var t=list.getCompound(i);String key=t.getString("Key");
+            // Legacy attack examples cannot be matched to the definition that trained them.
+            if(key.startsWith("attack:")&&!t.contains("Definition",Tag.TAG_STRING))continue;
+            try{rows.add(new LearnedPatterns.Example(key,t.getString("Owner"),t.getString("Direct"),
+                    t.getString("Effects"),t.getString("Phase"),AdaptationProfile.valueOf(t.getString("Profile")),
+                    t.getString("Definition")));}catch(IllegalArgumentException ignored){}
+        }
         return LearnedPatterns.restore(rows);
     });}
 
@@ -118,14 +126,16 @@ public final class SmartAttackAnalyzer {
         LearningController.memory(player);
         var identity=CombatObserver.knowledge(player).summary(key);
         // Several protection keys can describe one received hit. They are not independent abilities.
-        String ability=source==null?key:source.typeHolder().unwrapKey().map(k->DamageCategories.canonicalKey("damage:"+k.location())).orElse(key);
+        String definition=source==null?key:source.typeHolder().unwrapKey().map(k->"damage:"+k.location()).orElse(key);
+        String ability=DamageCategories.canonicalKey(definition);
         // Abilities are told apart by their own row; a creature's row only repeats what its abilities taught.
-        var example=new LearnedPatterns.Example(key.startsWith("attack:")?key:ability,identity.owner(),identity.direct(),identity.effects(),identity.phase(),decision.profile());
+        var example=new LearnedPatterns.Example(key.startsWith("attack:")?key:ability,identity.owner(),identity.direct(),
+                identity.effects(),identity.phase(),decision.profile(),LearningController.definitionBacked(decision.reason())?definition:"");
         if(LearnedPatterns.trusted(decision.reason(),decision.confidence())){if(LearningController.mode(player).learns()&&!key.startsWith("mob:"))patterns(player).remember(example);}
         // A guess from another ability must not overwrite the species vote after it was counted.
         else if(!speciesProjectile)decision=AdaptationAnalysis.learned(decision,patterns(player).infer(example));
         var context=new ResearchMemory.Context(key,identity.owner(),identity.direct(),identity.effects(),identity.phase(),identity.range());
-        var proposal=LearningController.observe(player,context,decision,raw,actual,ability);
+        var proposal=LearningController.observe(player,context,decision,raw,actual,definition);
         if(proposal!=null && !speciesProjectile){
             var refined=AdaptationAnalysis.learned(decision,new LearnedPatterns.Match(proposal.profile(),proposal.confidence(),proposal.support()));
             if(refined!=decision)decision=new AdaptationAnalysis.Decision(refined.profile(),refined.durations(),refined.confidence(),proposal.reason(),refined.observations(),refined.memory(),refined.eligible());
@@ -218,15 +228,16 @@ public final class SmartAttackAnalyzer {
         return snapshot!=null&&MetaMechanic.fromKey(snapshot.key())==null&&(snapshot.manualProfile()!=null||info(player,snapshot).present());
     }
     public static void write(ServerPlayer player,CompoundTag tag){
+        // Definition revalidation can remove examples before this save serializes them.
+        LearningController.checkpoint(player,false);
         ListTag list=new ListTag();
         memories(player).forEach((key,m)->{CompoundTag e=new CompoundTag();e.putString("Key",key);e.putInt("Count",m.observations());e.putDouble("MeanRisk",m.meanRisk());e.putDouble("PeakRisk",m.peakRisk());e.putInt("HarmfulCount",m.harmfulObservations());e.putLong("Evidence",m.evidenceMask());
             if(!m.votes().isEmpty()){CompoundTag votes=new CompoundTag();m.votes().forEach((profile,count)->votes.putInt(profile.name(),count));e.put("Votes",votes);}
             list.add(e);});
         tag.put("Analysis",list);
         ListTag examples=new ListTag();for(var row:patterns(player).save()){
-            var t=new CompoundTag();t.putString("Key",row.key());t.putString("Owner",row.owner());t.putString("Direct",row.direct());t.putString("Effects",row.effects());t.putString("Phase",row.phase());t.putString("Profile",row.profile().name());examples.add(t);
+            var t=new CompoundTag();t.putString("Key",row.key());t.putString("Owner",row.owner());t.putString("Direct",row.direct());t.putString("Effects",row.effects());t.putString("Phase",row.phase());t.putString("Profile",row.profile().name());t.putString("Definition",row.definition());examples.add(t);
         }tag.put("LearnedPatterns",examples);
-        LearningController.checkpoint(player,false);
     }
     public static void copy(ServerPlayer original,ServerPlayer replacement){MEMORIES.put(replacement,new LinkedHashMap<>(memories(original)));PATTERNS.put(replacement,LearnedPatterns.restore(patterns(original).save()));MEMORIES.remove(original);PATTERNS.remove(original);DeepAttackReview.forget(original);}
     public static void forget(ServerPlayer player){MEMORIES.remove(player);PATTERNS.remove(player);PACE.remove(player.getUUID());DeepAttackReview.forget(player);}

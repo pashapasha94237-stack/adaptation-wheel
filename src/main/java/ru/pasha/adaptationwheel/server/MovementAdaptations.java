@@ -19,6 +19,7 @@ import net.minecraft.world.inventory.BrewingStandMenu;
 import net.minecraft.world.inventory.FurnaceMenu;
 import net.minecraft.world.inventory.SmokerMenu;
 import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -96,10 +97,23 @@ public final class MovementAdaptations {
         int s=MetaHooks.stage(p,MetaMechanic.NETHER_WATER);
         if(!(p instanceof ServerPlayer sp)||!(level instanceof ServerLevel sl))return s==0;
         if(s==0){MetaServer.attempt(sp,MetaMechanic.NETHER_WATER);return true;}
-        // Flowing water gets a timer too (a bucket emptied into it makes a new source); only a water source already has one or is permanent.
-        var fs=level.getFluidState(pos);
-        if(s<4&&!(fs.isSource()&&fs.is(FluidTags.WATER))&&!schedule(sl,pos,sp,s))return true;
+        // Emptying into an existing source leaves it intact. Flowing water can become a new source.
+        if(waterSource(level,pos))return false;
+        if(s<4)return !schedule(sl,pos,sp,s);
+        // A stale timer from a source removed by other means must not own this new permanent source.
+        if(pending(sl.dimension(),pos))cancel(sl.getServer(),sl.dimension(),pos);
         return false;
+    }
+    /** A successful BucketItem pickup ends the source's timer even if somebody else collects it. */
+    public static ItemStack pickedUp(ItemStack result,Level level,BlockPos pos){
+        if(!result.isEmpty()&&level instanceof ServerLevel sl&&pending(sl.dimension(),pos)&&!waterSource(sl,pos)){
+            cancel(sl.getServer(),sl.dimension(),pos);
+        }
+        return result;
+    }
+    private static boolean waterSource(Level level,BlockPos pos){
+        var fluid=level.getFluidState(pos);
+        return fluid.isSource()&&fluid.is(FluidTags.WATER);
     }
     /** False when the timer was refused (list full and the oldest entry cannot be expired now): the water must fizzle. */
     private static boolean schedule(ServerLevel level,BlockPos pos,ServerPlayer owner,int stage){
@@ -128,7 +142,7 @@ public final class MovementAdaptations {
         d.list.add(new TimedWater.Timed(dim,key,due,owner));TIMED.computeIfAbsent(dim,k->new HashSet<>()).add(key);d.setDirty();
         return true;
     }
-    /** Forgets a timer without touching the water (used by tests to clean up); false when there was none. */
+    /** Forgets a timer without touching the block; false when there was none. */
     public static boolean cancel(MinecraftServer server,ResourceKey<Level> dim,BlockPos pos){
         var d=data(server);
         for(var it=d.list.iterator();it.hasNext();){
@@ -204,8 +218,11 @@ public final class MovementAdaptations {
         if(near==null||near.isEmpty())return;
         int stage=MetaHooks.stage(p,MetaMechanic.SMELTING);
         if(stage==0)return;
-        long now=p.serverLevel().getServer().getTickCount();int extra=extraTicks(stage,now);
-        if(extra>0)for(var be:near)speedUp(be,extra,now);
+        var level=p.serverLevel();var center=p.position();
+        long now=level.getServer().getTickCount();int extra=extraTicks(stage,now);
+        if(extra>0)for(var be:near){
+            if(be.getLevel()==level&&inSmeltRange(be.getBlockPos(),center))speedUp(level,be,extra,now);
+        }
     }
     /** Extra ticks per server tick: I +1 every 4th (x1.25), II every 2nd (x1.5), III every tick (x2), IV two per tick (x3). */
     public static int extraTicks(int stage,long tick){
@@ -231,23 +248,27 @@ public final class MovementAdaptations {
             LevelChunk chunk=level.getChunkSource().getChunkNow(cx,cz);
             if(chunk==null)continue;
             for(var be:chunk.getBlockEntities().values())
-                if(!be.isRemoved()&&vanilla(be)&&be.getBlockPos().distToCenterSqr(center.x,center.y,center.z)<=SMELT_RADIUS*SMELT_RADIUS)found.add(be);
+                if(!be.isRemoved()&&vanilla(be)&&inSmeltRange(be.getBlockPos(),center))found.add(be);
         }
         found.sort(Comparator.comparingDouble(be->be.getBlockPos().distToCenterSqr(center.x,center.y,center.z)));
         return found.size()>SMELT_LIMIT?new ArrayList<>(found.subList(0,SMELT_LIMIT)):found;
     }
-    private static void speedUp(BlockEntity be,int wanted,long now){
+    private static boolean inSmeltRange(BlockPos pos,Vec3 center){
+        return pos.distToCenterSqr(center)<=SMELT_RADIUS*SMELT_RADIUS;
+    }
+    private static void speedUp(ServerLevel level,BlockEntity be,int wanted,long now){
         var done=EXTRA.computeIfAbsent(be,x->new long[2]);int todo;
         if(done[0]==now){todo=Math.max(0,wanted-(int)done[1]);done[1]=Math.max(done[1],wanted);}
         else{done[0]=now;done[1]=wanted;todo=wanted;}
-        var level=be.getLevel();
-        if(todo<=0||be.isRemoved()||!(level instanceof ServerLevel))return;
+        if(todo<=0||be.isRemoved())return;
+        var pos=be.getBlockPos();
+        var chunk=level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
+        if(chunk==null)return;
         try{
             for(int i=0;i<todo;i++){
-                var pos=be.getBlockPos();
                 // The state is read again each time: a furnace that runs out of fuel flips LIT in the middle of a tick.
-                if(be.isRemoved()||level.getBlockEntity(pos)!=be)return;
-                var state=level.getBlockState(pos);
+                if(be.isRemoved()||chunk.getBlockEntity(pos,LevelChunk.EntityCreationType.CHECK)!=be)return;
+                var state=chunk.getBlockState(pos);
                 if(be instanceof AbstractFurnaceBlockEntity f)AbstractFurnaceBlockEntity.serverTick(level,pos,state,f);
                 else if(be instanceof BrewingStandBlockEntity b)BrewingStandBlockEntity.serverTick(level,pos,state,b);
             }
@@ -281,12 +302,11 @@ public final class MovementAdaptations {
         DATA=null;TIMED.clear();NEARBY.clear();EXTRA.clear();
     }
     private static void expire(MinecraftServer server,ServerLevel level,BlockPos pos,UUID owner){
-        var state=level.getBlockState(pos);var fluid=state.getFluidState();
-        if(fluid.isSource()&&fluid.is(FluidTags.WATER)&&state.getBlock() instanceof BucketPickup pickup){
-            pickup.pickupBlock(level,pos,state);
-            level.playSound(null,pos,SoundEvents.FIRE_EXTINGUISH,SoundSource.BLOCKS,.5f,2.6f+(level.random.nextFloat()-level.random.nextFloat())*.8f);
-            level.sendParticles(ParticleTypes.LARGE_SMOKE,pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5,8,.3,.3,.3,0);
-        }
+        var state=level.getBlockState(pos);
+        if(!waterSource(level,pos)||!(state.getBlock() instanceof BucketPickup pickup)
+                ||pickup.pickupBlock(level,pos,state).isEmpty()||waterSource(level,pos))return;
+        level.playSound(null,pos,SoundEvents.FIRE_EXTINGUISH,SoundSource.BLOCKS,.5f,2.6f+(level.random.nextFloat()-level.random.nextFloat())*.8f);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE,pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5,8,.3,.3,.3,0);
         // The vanished water is the refusal that starts the next stage.
         var player=owner==null?null:server.getPlayerList().getPlayer(owner);
         if(player!=null)MetaServer.attempt(player,MetaMechanic.NETHER_WATER);

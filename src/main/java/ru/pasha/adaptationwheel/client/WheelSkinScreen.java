@@ -23,7 +23,7 @@ import static ru.pasha.adaptationwheel.client.WheelUi.*;
  * The Infinite Void's tagline and description are obfuscated noise until «Адаптироваться к тексту» has run its one
  * stage (server/VoidTextAdaptation) with this look open; the letters settle as the stage goes on.
  */
-public final class WheelSkinScreen extends Screen {
+public final class WheelSkinScreen extends Screen implements AdaptationScreen.Child {
     private static final int LIT = 0xFFFFF0C8, THUMB_BACK = 0xFF0F0D12, STRIPE = 0xFF2E2733, PREVIEW_EDGE = 0xFF2A2430,
             PREVIEW_TOP = 0xFF1E1925, PREVIEW_BOTTOM = 0xFF0C0A0F, NOISE = 0xFFB9C7FF, STAGE_BAR = 0xFF9AB8FF;
     private static final Style NOISE_STYLE = Style.EMPTY.withColor(NOISE & 0xFFFFFF).withObfuscated(true), SETTLED_STYLE = Style.EMPTY.withColor(LIT & 0xFFFFFF);
@@ -32,6 +32,7 @@ public final class WheelSkinScreen extends Screen {
     private static final String TEXT_KEY = "skin.adaptationwheel.void.";
     private static final float CLICK_SECONDS = 0.35F;
     private final Screen parent;
+
     /** Configured's own save of the enum value, or null when opened from the J menu. */
     private final Consumer<WheelSkin> configured;
     private final long opened = Util.getMillis();
@@ -402,6 +403,8 @@ public final class WheelSkinScreen extends Screen {
     public void onClose() {
         minecraft.setScreen(parent);
     }
+
+    @Override public Screen menuParent() { return parent; }
 
     @Override
     public boolean isPauseScreen() {

@@ -31,7 +31,7 @@ public final class AdaptationGameTests {
         DamageSource source=h.getLevel().damageSources().mobAttack(zombie);
         TestPlayer p=new TestPlayer(h.getLevel());
         AdaptationEvents.state(p).hit(Z,true);advanceTo(p,Z,4);
-        MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.entity.living.LivingDeathEvent(p,p.damageSources().generic()));
+        AdaptationEvents.confirmDeath(p);
         check(h,!AdaptationEvents.state(p).snapshots().get(0).running(),"Death resets the unfinished fifth stage");
         var hit=new LivingAttackEvent(p,source,5);MinecraftForge.EVENT_BUS.post(hit);tick(p);
         check(h,hit.isCanceled() && AdaptationEvents.state(p).snapshots().get(0).running(),
@@ -49,7 +49,7 @@ public final class AdaptationGameTests {
         h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=40)
-    public static void contactHitsAccelerateWithoutHealthLossAndNeverDoubleCount(GameTestHelper helper) {
+    public static void committedHitsAccelerateWithoutDoubleCountingAttackEvents(GameTestHelper helper) {
         TestPlayer p=new TestPlayer(helper.getLevel());
         DamageSource source=helper.getLevel().damageSources().fall();
         MinecraftForge.EVENT_BUS.post(new LivingAttackEvent(p,source,1)); tick(p);
@@ -61,10 +61,10 @@ public final class AdaptationGameTests {
         MinecraftForge.EVENT_BUS.post(new LivingAttackEvent(p,source,1));
         MinecraftForge.EVENT_BUS.post(new LivingAttackEvent(p,source,1)); tick(p);
         var entry=AdaptationEvents.state(p).snapshots().get(0);
-        check(helper,entry.hits()==3,"Three contact hits count exactly once each, even with the same DamageSource");
-        check(helper,Math.abs(entry.speed()-1.9)<.00001,"Three repeats provide +90% speed");
-        check(helper,Math.abs(entry.work()-1.9)<.00001,"Bonus applies immediately to server progress");
-        check(helper,p.getHealth()==18,"Cooldown contact hits do not require further lost health");
+        check(helper,entry.hits()==1,"Only the committed damage counts, even with the same DamageSource");
+        check(helper,Math.abs(entry.speed()-1.3)<.00001,"One repeat grants +30% speed");
+        check(helper,Math.abs(entry.work()-1.3)<.00001,"Bonus applies immediately to server progress");
+        check(helper,p.getHealth()==18,"Only the two damaging hits changed health");
         int remaining=entry.estimatedTicks(); advance(p,remaining-1);
         check(helper,AdaptationEvents.state(p).stage(F)==0,"No early completion"); tick(p);
         check(helper,AdaptationEvents.state(p).stage(F)==1,"Accelerated predicted countdown matches actual completion");
@@ -138,20 +138,32 @@ public final class AdaptationGameTests {
         helper.succeed();
     }
     @GameTest(template="empty",timeoutTicks=40)
-    public static void bossFifthStageAndOnePunch(GameTestHelper helper) {
+    public static void bossFifthStageRequiresChargedSword(GameTestHelper helper) {
         TestPlayer p=new TestPlayer(helper.getLevel()); LivingEntity warden=EntityType.WARDEN.create(helper.getLevel());
         String key=DamageCategories.forEntity(warden);
         p.damage(helper.getLevel().damageSources().mobAttack(warden),1); tick(p); advanceTo(p,key,4);
         check(helper,AdaptationEvents.state(p).isImmune(key),"Fourth boss stage fully protects");
         check(helper,!AdaptationEvents.state(p).existenceAdapted(key),"Fourth stage cannot one-hit");
+        p.chargeSword();
         check(helper,!AdaptationEvents.executeAdaptedBoss(p,warden),"Execution locked before fifth");
         LivingAttackEvent hit=new LivingAttackEvent(p,helper.getLevel().damageSources().mobAttack(warden),10);
         MinecraftForge.EVENT_BUS.post(hit); tick(p);
         check(helper,hit.isCanceled(),"Boss attack canceled at full immunity");
-        check(helper,AdaptationEvents.state(p).snapshots().get(0).hits()==1,"Blocked boss attack accelerates existence");
+        check(helper,AdaptationEvents.state(p).snapshots().get(0).hits()==0,"Fully blocked boss attacks give no repeat bonus");
         advanceTo(p,key,5);
+        p.setItemSlot(EquipmentSlot.MAINHAND,ItemStack.EMPTY);
+        check(helper,!AdaptationEvents.executeAdaptedBoss(p,warden) && warden.isAlive(),"An empty hand cannot execute a boss");
+        p.chargeSword();
+        p.resetAttackStrengthTicker();
+        check(helper,!AdaptationEvents.executeAdaptedBoss(p,warden) && warden.isAlive(),"An uncharged sword cannot execute");
+        p.chargeSword();
+        warden.setInvulnerable(true);
+        float protectedHealth=warden.getHealth();
         MinecraftForge.EVENT_BUS.post(new AttackEntityEvent(p,warden));
-        check(helper,!warden.isAlive(),"An empty-hand melee event defeats adapted warden");
+        check(helper,warden.isAlive() && warden.getHealth()==protectedHealth,"Fifth stage respects the invulnerable flag");
+        warden.setInvulnerable(false);
+        MinecraftForge.EVENT_BUS.post(new AttackEntityEvent(p,warden));
+        check(helper,!warden.isAlive(),"A fully charged Sword of Extermination defeats adapted warden");
         helper.succeed();
     }
     @GameTest(template="empty",timeoutTicks=40)
@@ -165,6 +177,7 @@ public final class AdaptationGameTests {
         check(helper,DamageCategories.boss(mob),"Any mob above 100 HP qualifies");
         String key=DamageCategories.forEntity(mob); AdaptationEvents.state(p).hit(key,true); advanceTo(p,key,5);
         AdaptationEvents.state(p).setCategoryEnabled(key,false);
+        p.chargeSword();
         check(helper,!AdaptationEvents.executeAdaptedBoss(p,mob),"Disabled category cannot execute a boss");
         AdaptationEvents.state(p).setCategoryEnabled(key,true);
         check(helper,AdaptationEvents.executeAdaptedBoss(p,mob) && !mob.isAlive(),"Custom high-health mob defeated in one hit");
@@ -174,6 +187,7 @@ public final class AdaptationGameTests {
     public static void dragonPartAndWitherExecution(GameTestHelper helper) {
         TestPlayer p=new TestPlayer(helper.getLevel()); EnderDragon dragon=EntityType.ENDER_DRAGON.create(helper.getLevel());
         String key=DamageCategories.forEntity(dragon); AdaptationEvents.state(p).hit(key,true); advanceTo(p,key,5);
+        p.chargeSword();
         check(helper,AdaptationEvents.executeAdaptedBoss(p,dragon.head),"Dragon multipart target resolves to dragon");
         check(helper,dragon.getHealth()==0,"Dragon health depleted by one hit");
         LivingEntity wither=EntityType.WITHER.create(helper.getLevel()); key=DamageCategories.forEntity(wither);
@@ -181,6 +195,7 @@ public final class AdaptationGameTests {
         check(helper,!DamageCategories.boss(helper.getLevel().damageSources().wither()),"Unattributed effect alone does not imply a >100 HP mob");
         float before=p.getHealth(); p.damage(helper.getLevel().damageSources().wither(),5);
         check(helper,p.getHealth()==before,"Wither existence protection also blocks its lingering effect");
+        p.chargeSword();
         check(helper,AdaptationEvents.executeAdaptedBoss(p,wither) && !wither.isAlive(),"Wither defeated in one hit");
         helper.succeed();
     }
@@ -213,6 +228,10 @@ public final class AdaptationGameTests {
     private static final class TestPlayer extends FakePlayer {
         TestPlayer(ServerLevel level) { super(level,new GameProfile(UUID.randomUUID(),"WheelTest")); setPos(0,100,0); setHealth(20); equip(); }
         void equip() { setItemSlot(EquipmentSlot.HEAD,new ItemStack(AdaptationWheel.WHEEL.get())); }
+        void chargeSword() {
+            setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(AdaptationWheel.EXTERMINATION_SWORD.get()));
+            attackStrengthTicker=100;
+        }
         @Override public boolean isInvulnerableTo(DamageSource source) { return false; }
         void damage(DamageSource source,float amount) { super.actuallyHurt(source,amount); }
     }

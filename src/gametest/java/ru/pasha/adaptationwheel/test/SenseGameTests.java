@@ -54,9 +54,9 @@ public final class SenseGameTests {
             check(h,!AdaptationEvents.state(burning).pending().containsKey(MetaMechanic.LAVA_SIGHT.key),"Dangerous lava started lava sight");
             var resistant=submerged(h,site);resistant.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE,2000));for(int i=0;i<25;i++)tick(resistant);
             check(h,AdaptationEvents.state(resistant).pending().containsKey(MetaMechanic.LAVA_SIGHT.key),"Fire Resistance in lava did not start lava sight");
-            var half=submerged(h,site);learn(half,SenseAdaptations.LAVA_KEY,AdaptationProfile.FIRE,4);for(int i=0;i<25;i++)tick(half);
-            check(h,!AdaptationEvents.state(half).pending().containsKey(MetaMechanic.LAVA_SIGHT.key),"Lava immunity alone (burning still hurts) started lava sight");
-            var adapted=submerged(h,site);learn(adapted,SenseAdaptations.LAVA_KEY,AdaptationProfile.FIRE,4);learn(adapted,SenseAdaptations.FIRE_KEY,AdaptationProfile.FIRE,4);
+            var half=submerged(h,site);learn(half,SenseAdaptations.LAVA_KEY,AdaptationProfile.FIRE,3);for(int i=0;i<25;i++)tick(half);
+            check(h,!AdaptationEvents.state(half).pending().containsKey(MetaMechanic.LAVA_SIGHT.key),"Partial fire protection started lava sight");
+            var adapted=submerged(h,site);learn(adapted,SenseAdaptations.LAVA_KEY,AdaptationProfile.FIRE,4);
             for(int i=0;i<25;i++)tick(adapted);
             check(h,AdaptationEvents.state(adapted).pending().containsKey(MetaMechanic.LAVA_SIGHT.key),"A wearer fully adapted to lava and burning did not start lava sight");
             var disabled=submerged(h,site);disabled.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE,2000));learn(disabled,MetaMechanic.LAVA_SIGHT.key,AdaptationProfile.ENVIRONMENT,1);AdaptationEvents.state(disabled).clearPending();

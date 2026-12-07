@@ -7,18 +7,42 @@ import java.util.*;
 
 public final class ClientWheelState {
     private static final double MAX_TRANSIT_COMPENSATION_TICKS=5;
+    private static final long RATE_SAMPLE_CLIENT_TICKS=40;
     private static final Map<Integer,State> PLAYERS=new HashMap<>();
     private static long clientTicks;
     private static List<CatalogueEntry> catalogue=List.of();
     private static long catalogueBatch=-1;
     private static final Map<Integer,List<CatalogueEntry>> catalogueChunks=new HashMap<>();
     private ClientWheelState() {}
+
+    private record ServerClock(double rate,double transit,long sampleServerTick,long sampleClientTick) {
+        ServerClock update(long serverTick,long receivedAt,long serverDelta,long clientDelta) {
+            double nextTransit=transit+clientDelta*rate-serverDelta;
+            double transitLimit=MAX_TRANSIT_COMPENSATION_TICKS*rate;
+            long clientSpan=receivedAt-sampleClientTick;
+            // Small phase shifts can be packet jitter. Use recent snapshots to change
+            // the rate once that jitter allowance is exceeded.
+            if (clientDelta>0 && serverDelta>0 && Math.abs(nextTransit)>transitLimit) {
+                double measuredRate=Math.min(1,(double)(serverTick-sampleServerTick)/clientSpan);
+                if (nextTransit>0 ? measuredRate<rate : measuredRate>rate) {
+                    return new ServerClock(measuredRate,0,serverTick,receivedAt);
+                }
+            }
+            double boundedTransit=Math.max(0,Math.min(transitLimit,nextTransit));
+            if (serverDelta>0 && clientSpan>=RATE_SAMPLE_CLIENT_TICKS) {
+                return new ServerClock(rate,boundedTransit,serverTick,receivedAt);
+            }
+            return new ServerClock(rate,boundedTransit,sampleServerTick,sampleClientTick);
+        }
+    }
+
     public static final class State {
         private final boolean enabled,equipped,nightVision;
         private final List<WheelEntry> entries;
         private final long revision,receivedAt;
         private final long serverTick;
-        private final double serverClockOffset,workAt;
+        private final ServerClock clock;
+        private final Map<String,Double> workFloors;
         private final long completedAt;
         private final float angleStart,angleTarget;
         private final float existenceAngle;
@@ -28,13 +52,12 @@ public final class ClientWheelState {
         private final Map<String,Long> hitFlashes;
         private State(boolean enabled,boolean equipped,boolean nightVision,List<WheelEntry> entries,long revision,long receivedAt,
                       long completedAt,float angleStart,float angleTarget,int queuedSteps,float existenceAngle,
-                      ClassicWheelMotion.Spin previousSpin,long serverTick,double serverClockOffset,
-                      List<Completion> completions,Map<String,Long> hitFlashes) {
+                      ClassicWheelMotion.Spin previousSpin,long serverTick,ServerClock clock,
+                      List<Completion> completions,Map<String,Long> hitFlashes,Map<String,Double> workFloors) {
             this.enabled=enabled;this.equipped=equipped;this.nightVision=nightVision;this.entries=List.copyOf(entries);this.revision=revision;
             this.receivedAt=receivedAt;this.completedAt=completedAt;this.angleStart=angleStart;this.angleTarget=angleTarget;this.queuedSteps=queuedSteps;
             this.existenceAngle=existenceAngle;this.completions=List.copyOf(completions);this.hitFlashes=Map.copyOf(hitFlashes);
-            this.serverTick=serverTick;this.serverClockOffset=serverClockOffset;
-            this.workAt=serverTick+serverClockOffset;
+            this.serverTick=serverTick;this.clock=clock;this.workFloors=workFloors;
             this.classicSpin=previousSpin.changed(existenceAdapting(),receivedAt / 20.0);
         }
         public boolean enabled() { return enabled; }
@@ -43,18 +66,19 @@ public final class ClientWheelState {
         public boolean nightVisionUnlocked() { return entries.stream().anyMatch(e -> e.key().equals(AdaptationProfile.DARK_KEY) && e.stage()>=4); }
         public List<WheelEntry> entries() { return entries; }
         public int completedCount() { return (int)entries.stream().filter(p -> p.stage()>=4).count(); }
+        private double projectedWork(WheelEntry entry,float partialTick) {
+            if (!enabled || !equipped || !advancing(entry)) return entry.work();
+            double elapsed=Math.max(0,clock.transit()+(clientTicks-receivedAt+(double)partialTick)*clock.rate());
+            double work=entry.work()+elapsed*entry.speed();
+            Double floor=workFloors.get(entry.key());
+            return floor==null ? work : Math.max(floor,work);
+        }
         public float remainingWork(WheelEntry entry,float partialTick) {
-            // Apply the multiplier once to elapsed time, never to the remaining duration.
-            // Predict continuously between packets; the old ten-tick cap froze the clock
-            // whenever a heartbeat was late. The server timestamp also prevents a delayed
-            // heartbeat from rewinding it to the instant that packet was generated.
-            double elapsed=enabled && equipped && entry.enabled() && entry.pending() && entry.progressing()
-                ? Math.max(0,(double)clientTicks+partialTick-workAt) : 0;
-            return (float)Math.max(0,entry.duration()-entry.work()-elapsed*entry.speed());
+            return (float)Math.max(0,entry.duration()-projectedWork(entry,partialTick));
         }
         /** Ticks of adaptation left at ×1: what the menu and HUD show. A hit does not change it, it makes it run faster. */
         public float remaining(WheelEntry entry,float partialTick) { return remainingWork(entry,partialTick); }
-        /** Real ticks left: the remaining work at the current speed, so 12.4 s of work at ×1.30 is 9.5 s; only orders rows. */
+        /** Server ticks left at the current speed, used to order rows. */
         public float realRemaining(WheelEntry entry,float partialTick) { return remainingWork(entry,partialTick)/(float)Math.max(0.01,entry.speed()); }
         /** Stages reached in the last few seconds, newest first; the corner panel lights their rows. */
         public List<Completion> completions() { return completions; }
@@ -95,10 +119,8 @@ public final class ClientWheelState {
     public static void accept(int id,boolean enabled,boolean equipped,boolean nightVision,List<WheelEntry> entries,long revision,long serverTick) {
         State old=PLAYERS.get(id);
         if(old!=null && serverTick<old.serverTick) return;
-        // Absorb short delivery jitter without rewinding. Bound compensation to
-        // 250 ms so an overloaded server cannot leave the client clock far ahead.
-        double offset=(double)clientTicks-serverTick;
-        if(old!=null) offset=Math.max(offset-MAX_TRANSIT_COMPENSATION_TICKS,Math.min(offset,old.serverClockOffset));
+        ServerClock clock=old==null ? new ServerClock(1,0,serverTick,clientTicks)
+            : old.clock.update(serverTick,clientTicks,serverTick-old.serverTick,clientTicks-old.receivedAt);
         long completedAt=old==null ? -1 : old.completedAt;
         float start=old==null ? (revision%8)*(Mth.PI/4) : old.angleStart;
         float target=old==null ? start : old.angleTarget;
@@ -118,8 +140,31 @@ public final class ClientWheelState {
         }
         float existenceAngle=old==null ? 0 : old.existenceTurn(0)%Mth.TWO_PI;
         ClassicWheelMotion.Spin previousSpin=old==null ? ClassicWheelMotion.Spin.IDLE : old.classicSpin;
+        Map<String,WheelEntry> before=new HashMap<>();
+        if (old!=null) for (var entry:old.entries) before.put(entry.key(),entry);
+        Map<String,Double> floors=enabled && equipped ? workFloors(old,before,entries,clock) : Map.of();
         PLAYERS.put(id,new State(enabled,equipped,nightVision,entries,revision,clientTicks,completedAt,start,target,queued,
-                existenceAngle,previousSpin,serverTick,offset,completions(old,entries),hitFlashes(old,entries)));
+                existenceAngle,previousSpin,serverTick,clock,completions(old,before,entries),hitFlashes(old,before,entries),floors));
+    }
+    private static boolean advancing(WheelEntry entry) {
+        return entry.enabled() && entry.pending() && entry.progressing();
+    }
+    private static Map<String,Double> workFloors(State old,Map<String,WheelEntry> before,List<WheelEntry> entries,ServerClock clock) {
+        if (old==null || !old.enabled || !old.equipped) return Map.of();
+        Map<String,Double> floors=new HashMap<>();
+        for (var entry:entries) {
+            if (!advancing(entry)) continue;
+            WheelEntry prior=before.get(entry.key());
+            if (prior==null || !advancing(prior) || prior.stage()!=entry.stage()
+                    || prior.duration()!=entry.duration() || entry.work()<prior.work()) continue;
+            // Absorb a small correction by holding the countdown until it catches up.
+            // A larger correction must still pull it within five server ticks of the snapshot.
+            double speed=entry.speed();
+            double maxWork=entry.work()+MAX_TRANSIT_COMPENSATION_TICKS*speed;
+            double shownWork=Math.min(entry.duration(),Math.min(maxWork,old.projectedWork(prior,0)));
+            if (shownWork>entry.work()+clock.transit()*speed) floors.put(entry.key(),shownWork);
+        }
+        return Map.copyOf(floors);
     }
     /** A stage reached: the adaptation, the stage it reached and the client tick of the packet that said so. */
     public record Completion(String key,int stage,long at) {
@@ -128,14 +173,12 @@ public final class ClientWheelState {
     /** How long a reached stage stays lit in the corner panel: three seconds. */
     public static final int COMPLETION_TICKS=60;
     /** Keeps the recent completions of the old state and adds every stage that went up in this packet. */
-    private static List<Completion> completions(State old,List<WheelEntry> entries) {
+    private static List<Completion> completions(State old,Map<String,WheelEntry> before,List<WheelEntry> entries) {
         if(old==null) return List.of();
         List<Completion> result=new ArrayList<>();
-        Map<String,Integer> before=new HashMap<>();
-        for(var e:old.entries) before.put(e.key(),e.stage());
         for(var e:entries) {
-            Integer was=before.get(e.key());
-            if(e.stage()>(was==null?0:was)) result.add(new Completion(e.key(),e.stage(),clientTicks));
+            WheelEntry was=before.get(e.key());
+            if(e.stage()>(was==null?0:was.stage())) result.add(new Completion(e.key(),e.stage(),clientTicks));
         }
         for(var c:old.completions)
             if(clientTicks-c.at()<COMPLETION_TICKS && result.stream().noneMatch(n->n.key().equals(c.key()))) result.add(c);
@@ -144,11 +187,9 @@ public final class ClientWheelState {
     /** How long a repeat hit stays lit as «+N% скорости»: a second and a half. */
     public static final int HIT_FLASH_TICKS=30;
     /** Rows whose hit count went up at the same stage in the last packets: the client tick of the newest such packet by key. */
-    private static Map<String,Long> hitFlashes(State old,List<WheelEntry> entries) {
+    private static Map<String,Long> hitFlashes(State old,Map<String,WheelEntry> before,List<WheelEntry> entries) {
         if(old==null) return Map.of();
         Map<String,Long> result=new HashMap<>();
-        Map<String,WheelEntry> before=new HashMap<>();
-        for(var e:old.entries) before.put(e.key(),e);
         for(var e:entries) {
             WheelEntry was=before.get(e.key());
             if(was!=null && was.stage()==e.stage() && e.hits()>was.hits()) result.put(e.key(),clientTicks);

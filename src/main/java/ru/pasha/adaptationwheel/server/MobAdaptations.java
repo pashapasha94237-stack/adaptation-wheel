@@ -159,6 +159,7 @@ public final class MobAdaptations {
     @SubscribeEvent(priority=EventPriority.LOW) public static void struck(LivingHurtEvent e){
         var source=e.getSource();
         if(splashing||!(source.getDirectEntity() instanceof ServerPlayer p)||source.getEntity()!=p||!source.is(DamageTypes.PLAYER_ATTACK)||!(e.getEntity() instanceof Mob victim))return;
+        if(SwordAbilities.isAbilityStrike(p,source))return;
         int stage=MetaHooks.stage(p,MetaMechanic.SURROUNDED);
         if(stage<=0)return;
         float share=(float)(e.getAmount()*SPLASH_SHARE[stage]);

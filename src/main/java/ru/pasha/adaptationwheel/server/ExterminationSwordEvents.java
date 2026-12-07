@@ -11,14 +11,15 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.AbstractHurtingProjectile;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -43,20 +44,38 @@ public final class ExterminationSwordEvents {
     }
     @SubscribeEvent(priority=EventPriority.LOWEST) public static void refreshBeforeAttack(AttackEntityEvent event) {
         if(!event.getEntity().level().isClientSide)ExterminationSwordItem.refreshHeldDamage(event.getEntity());
+        if(event.getEntity() instanceof ServerPlayer player)SwordAbilities.beforeAttack(player,event.getTarget());
     }
     private static boolean swordMelee(DamageSource source) {
         return !WorldSlash.isAttack(source) && source.is(DamageTypes.PLAYER_ATTACK) && source.getEntity() instanceof Player player
-            && source.getDirectEntity()==player && player.getMainHandItem().is(AdaptationWheel.EXTERMINATION_SWORD.get());
+            && source.getDirectEntity()==player && SwordAbilities.holdsSword(player)
+            && (!(player instanceof ServerPlayer server) || !SwordAbilities.isEcho(server,source));
+    }
+    static float familiarityMultiplier(ServerPlayer player,LivingEntity target) {
+        if(!(target instanceof Mob) || !AdaptationEvents.active(player))return 1;
+        var state=AdaptationEvents.state(player);
+        String key=DamageCategories.forEntity(target);
+        if(!state.categoryEnabled(key))return 1;
+        return switch (state.stage(key)) {
+            case 0 -> .85F;
+            case 1 -> 1;
+            case 2 -> 1.10F;
+            case 3 -> 1.25F;
+            default -> 1.40F;
+        };
     }
     @SubscribeEvent(priority=EventPriority.HIGH)
     public static void positiveEnergy(LivingHurtEvent event) {
-        if(!event.getEntity().level().isClientSide && event.getAmount()>0 && swordMelee(event.getSource()))
-            event.setAmount(event.getAmount()*energyMultiplier(event.getEntity()));
+        if(event.getEntity().level().isClientSide || event.getAmount()<=0 || !swordMelee(event.getSource()))return;
+        double amount=(double)event.getAmount()*energyMultiplier(event.getEntity());
+        if(event.getSource().getEntity() instanceof ServerPlayer player)amount*=familiarityMultiplier(player,event.getEntity());
+        event.setAmount((float)Math.min(amount,Float.MAX_VALUE));
     }
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void impactLight(LivingDamageEvent event) {
-        if(event.getAmount()>0 && swordMelee(event.getSource()) && event.getEntity().level() instanceof ServerLevel level
-                && energyMultiplier(event.getEntity())>1) {
+        if(event.getAmount()<=0 || !swordMelee(event.getSource()) || !(event.getEntity().level() instanceof ServerLevel level))return;
+        if(event.getSource().getEntity() instanceof ServerPlayer player)SwordAbilities.onSwordDamage(player,event);
+        if(energyMultiplier(event.getEntity())>1) {
             var target=event.getEntity();
             level.sendParticles(ParticleTypes.END_ROD,target.getX(),target.getY()+target.getBbHeight()/2,target.getZ(),
                 14,target.getBbWidth()/2,target.getBbHeight()/3,target.getBbWidth()/2,0.04);
@@ -64,9 +83,30 @@ public final class ExterminationSwordEvents {
         }
     }
 
+    @SubscribeEvent(priority=EventPriority.LOWEST)
+    public static void swordDefeat(LivingDeathEvent event) {
+        if(swordMelee(event.getSource()) && event.getSource().getEntity() instanceof ServerPlayer player)
+            SwordAbilities.onSwordDefeat(player,event);
+    }
+
+    @SubscribeEvent
+    public static void swordTick(TickEvent.PlayerTickEvent event) {
+        if(event.phase==TickEvent.Phase.END && event.player instanceof ServerPlayer player)SwordAbilities.tick(player);
+    }
+
+    @SubscribeEvent
+    public static void swordLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if(event.getEntity() instanceof ServerPlayer player)SwordAbilities.forgetCombat(player);
+    }
+
+    @SubscribeEvent
+    public static void swordClone(PlayerEvent.Clone event) {
+        if(event.getOriginal() instanceof ServerPlayer player)SwordAbilities.forgetCombat(player);
+    }
+
     static boolean learnedGuard(ServerPlayer player,LivingEntity attacker) {
-        if(attacker==player || !player.isAlive() || !player.isUsingItem()
-                || !player.getUseItem().is(AdaptationWheel.EXTERMINATION_SWORD.get()) || !AdaptationEvents.active(player))return false;
+        if(attacker==player || !player.isAlive() || !ExterminationSwordItem.isParrying(player)
+                || !AdaptationEvents.active(player))return false;
         var state=AdaptationEvents.state(player);String key=DamageCategories.forEntity(attacker);
         return state.stage(key)>=1 && state.categoryEnabled(key);
     }
@@ -90,7 +130,7 @@ public final class ExterminationSwordEvents {
         if(incoming.lengthSqr()<1.0E-6 || Vec3.directionFromRotation(0,player.getYRot()).dot(incoming.normalize())<0.15)return;
         event.setCanceled(true);
         spendParryDurability(player);
-        // AdaptationEvents.onContact observes cancelled LivingAttackEvent exactly once; do not queue a second exposure here.
+        AdaptationEvents.recordExposure(player,DamageCategories.forEntity(attacker),DamageCategories.boss(attacker));
         Vec3 sparks=player.getEyePosition().add(incoming.normalize().scale(0.7));
         player.serverLevel().sendParticles(ParticleTypes.CRIT,sparks.x,sparks.y-0.2,sparks.z,12,0.18,0.18,0.18,0.06);
         player.serverLevel().playSound(null,player.blockPosition(),SoundEvents.SHIELD_BLOCK,SoundSource.PLAYERS,0.9F,1.25F);

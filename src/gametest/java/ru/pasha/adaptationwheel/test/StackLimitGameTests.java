@@ -68,7 +68,7 @@ public final class StackLimitGameTests {
         check(h,inChest==500&&biggest==64&&inv.getItem(9).isEmpty(),"A big stack overfilled or lost chest items: "+inChest+" in chest, biggest "+biggest);
         inv.clearContent();p.setItemSlot(EquipmentSlot.HEAD,new ItemStack(AdaptationWheel.WHEEL.get()));
         for(int i=9;i<12;i++)inv.setItem(i,new ItemStack(Items.DIRT,64));
-        int moved=InventoryPressure.compact(p);
+        long moved=InventoryPressure.compact(p);
         check(h,moved==128&&inv.getItem(9).getCount()==192&&inv.getItem(10).isEmpty()&&inv.getItem(11).isEmpty(),"Compaction stopped at 64 after the full adaptation");
         h.succeed();
     }

@@ -22,7 +22,7 @@ import ru.pasha.adaptationwheel.core.WheelSkin;
 
 public final class WheelNetwork {
     private static final com.google.gson.Gson ANALYSIS_JSON=new com.google.gson.Gson();
-    private static final String PROTOCOL="30";
+    private static final String PROTOCOL="32";
     /** Each player's wheel look, as their client chose it (cosmetic, so the client decides). Server thread only. */
     private static final Map<UUID,WheelSkin> SKINS=new HashMap<>();
     private static final Map<ServerPlayer,SwordSettings.Values> SWORD_SIGNATURES=new WeakHashMap<>();
@@ -36,6 +36,7 @@ public final class WheelNetwork {
     private WheelNetwork() {}
     public static void register() {
         WorldSettingsNetwork.register(CHANNEL);
+        SwordAbilityNetwork.register(CHANNEL, 18);
         CHANNEL.messageBuilder(GuardHit.class,12,NetworkDirection.PLAY_TO_CLIENT)
             .encoder(GuardHit::encode).decoder(GuardHit::decode).consumerMainThread((hit,ctx) -> {
                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT,() -> () -> ClientReceiver.guardHit(hit));
@@ -160,6 +161,8 @@ public final class WheelNetwork {
     public static void forget(ServerPlayer player) { CATALOGUE_SIGNATURES.remove(player);CATALOGUE_REQUESTS.remove(player);SWORD_SIGNATURES.remove(player);SKINS.remove(player.getUUID());LAST_GUARD_PULSE.remove(player); }
     public static void clearServerState() { CATALOGUE_SIGNATURES.clear();CATALOGUE_REQUESTS.clear();SWORD_SIGNATURES.clear();SKINS.clear();LAST_GUARD_PULSE.clear(); }
     private static void syncSwordSettings(ServerPlayer player) {
+        // The integrated client already reads the server's settings in the same process.
+        if (player.connection.connection.isMemoryConnection()) return;
         var values=SwordSettings.current();
         if(values.equals(SWORD_SIGNATURES.get(player)))return;
         CHANNEL.send(PacketDistributor.PLAYER.with(()->player),new SwordSettingsPacket(values));
@@ -179,7 +182,11 @@ public final class WheelNetwork {
             Map<String,Double> multipliers=new LinkedHashMap<>();for(int i=0;i<overrides;i++)multipliers.put(b.readUtf(256),b.readDouble());
             return new SwordSettingsPacket(new SwordSettings.Values(base,undead,cursed,mobs,multipliers));
         }
-        void handle(Supplier<NetworkEvent.Context> ctx){SwordSettings.replace(values);ctx.get().setPacketHandled(true);}
+        void handle(Supplier<NetworkEvent.Context> ctx) {
+            var context = ctx.get();
+            if (!context.getNetworkManager().isMemoryConnection()) context.enqueueWork(() -> SwordSettings.replace(values));
+            context.setPacketHandled(true);
+        }
     }
     private static void syncCatalogue(ServerPlayer player,boolean requested) {
         int signature=Objects.hash(AdaptationTimings.revision(),AdaptationEvents.state(player).snapshots().stream()
@@ -200,7 +207,7 @@ public final class WheelNetwork {
         var state=AdaptationEvents.state(player);var experience=state.experiencePercents();
         List<WheelEntry> entries=state.snapshots().stream().map(p -> new WheelEntry(p.key(),DamageCategories.translationKey(p.key()),
             p.enabled(),p.boss(),p.stage(),p.work(),p.hits(),p.running(),state.enabled() && AdaptationEvents.equipped(player)
-            && p.enabled() && p.running() && ru.pasha.adaptationwheel.core.AdaptationState.canProgress(p.boss(),p.stage()) && (!p.key().equals(ru.pasha.adaptationwheel.core.AdaptationProfile.DARK_KEY)
+            && p.enabled() && p.running() && AdaptationEvents.serverAllowsProgress(p.key()) && ru.pasha.adaptationwheel.core.AdaptationState.canProgress(p.boss(),p.stage()) && (!p.key().equals(ru.pasha.adaptationwheel.core.AdaptationProfile.DARK_KEY)
             || DarknessLight.isDark(player)),p.category(),p.timings(),AdaptationTimings.hitAccelerationPercent(),
             MetaMechanic.protections(p.key()),falseIfUtility(p.key(),AdaptationTimings.existenceEnabled()),falseIfUtility(p.key(),AdaptationTimings.oneHitKillEnabled())).withAnalysis(SmartAttackAnalyzer.info(player,p)).withCategory(p.manualProfile()==null?null:p.profile(),SmartAttackAnalyzer.fixable(player,p)).withExperience(experience.getOrDefault(p.key(),0))).toList();
         return new StatePacket(player.getId(),state.enabled(),AdaptationEvents.equipped(player),state.nightVisionEnabled(),entries,state.revision(),player.serverLevel().getGameTime());

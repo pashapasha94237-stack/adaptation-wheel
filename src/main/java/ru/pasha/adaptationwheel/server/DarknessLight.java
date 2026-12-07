@@ -50,8 +50,15 @@ public final class DarknessLight {
     }
     public static void invalidate(ServerPlayer p) { SAMPLES.remove(p); }
     public static void update(ServerPlayer p) {
-        int intensity=AdaptationEvents.active(p) && p.isAlive() && AdaptationEvents.state(p).categoryEnabled(AdaptationProfile.DARK_KEY)
-            ? brightness(AdaptationEvents.state(p).stage(AdaptationProfile.DARK_KEY)) : 0;
+        if (!AdaptationEvents.active(p) || !p.isAlive() || !AdaptationEvents.state(p).categoryEnabled(AdaptationProfile.DARK_KEY)) {
+            clear(p);
+            return;
+        }
+        int intensity=brightness(AdaptationEvents.state(p).stage(AdaptationProfile.DARK_KEY));
+        if (intensity == 0) {
+            removeLight(p);
+            return;
+        }
         Placement old=LIGHTS.get(p.getUUID());
         BlockPos target=p.blockPosition().above();
         ServerLevel level=p.serverLevel();
@@ -59,7 +66,7 @@ public final class DarknessLight {
         if(!block.isAir() && !block.is(AdaptationWheel.GLOW.get())) {
             target=p.blockPosition(); block=level.getBlockState(target);
         }
-        if(intensity==0 || !block.isAir() && !block.is(AdaptationWheel.GLOW.get())) { clear(p); return; }
+        if(!block.isAir() && !block.is(AdaptationWheel.GLOW.get())) { removeLight(p); return; }
         if(old!=null && (old.level()!=level || !old.pos().equals(target))) {
             LIGHTS.remove(p.getUUID()); rebuild(old.level(),old.pos());
         }
@@ -84,9 +91,12 @@ public final class DarknessLight {
             if(!current.equals(desired)) level.setBlock(pos,desired,3);
         }
     }
-    public static void clear(ServerPlayer p) {
+    private static void removeLight(ServerPlayer p) {
         Placement old=LIGHTS.remove(p.getUUID());
         if(old!=null) rebuild(old.level(),old.pos());
+    }
+    public static void clear(ServerPlayer p) {
+        removeLight(p);
         SAMPLES.remove(p);
     }
     public static void clearAll() {

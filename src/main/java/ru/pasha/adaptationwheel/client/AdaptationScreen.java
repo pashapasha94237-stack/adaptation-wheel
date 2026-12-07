@@ -72,7 +72,7 @@ public final class AdaptationScreen extends Screen {
     private SummaryView summaryView;
     private Switch global, vision;
     private Tab mine, all;
-    private Flat categoryButton, learning, look;
+    private Flat categoryButton, learning, look, swordAbilities;
     private EditBox search;
     private DetailView detail;
     private List<VisibleEntry> visibleEntries = List.of();
@@ -139,7 +139,17 @@ public final class AdaptationScreen extends Screen {
     }
 
     /** The menu or its details are open; the corner panel then hides, it peeked out beside the wide menu. */
-    static boolean showing(Screen screen) { return screen instanceof AdaptationScreen || screen instanceof DetailScreen || screen instanceof LearningScreen || screen instanceof WheelSkinScreen || screen instanceof SummaryScreen; }
+    static boolean showing(Screen screen) { return screen instanceof AdaptationScreen || screen instanceof DetailScreen || screen instanceof LearningScreen || screen instanceof WheelSkinScreen || screen instanceof SummaryScreen || screen instanceof SwordAbilityScreen; }
+
+    /** Screens shared with Forge's mod settings inherit access from the menu that opened them. */
+    interface Child {
+        Screen menuParent();
+    }
+
+    static boolean requiresWheel(Screen screen) {
+        while (screen instanceof Child child) screen = child.menuParent();
+        return screen instanceof AdaptationScreen || screen instanceof DetailScreen || screen instanceof SummaryScreen;
+    }
 
     /** Learned adaptations (the low FPS one included), finished and running ones: the menu's header and the wheel's tooltip. */
     static int[] counts(ClientWheelState.State state) {
@@ -305,9 +315,15 @@ public final class AdaptationScreen extends Screen {
         var options = addRenderableWidget(new Flat(look.getX() - 82, layout.statusY - 1, 78, 12,
                 Component.translatable("gui.adaptationwheel.options.open"), button -> minecraft.setScreen(new WheelSettingsScreen(this))));
         help(options, "gui.adaptationwheel.options.open.tooltip");
+        Component swordLabel = Component.translatable("gui.adaptationwheel.sword_abilities.open");
+        int swordWidth = font.width(swordLabel) + 10;
+        swordAbilities = addRenderableWidget(new Flat(options.getX() - swordWidth - 4, layout.statusY - 1, swordWidth, 12,
+                swordLabel, button -> minecraft.setScreen(new SwordAbilityScreen(this))));
         detail =layout.split ? new DetailView(this::addRenderableWidget, layout.detailLeft, layout.detailTop,
                 layout.detailRight, layout.detailBottom, selectedKey, null) : null;
+        SummaryView previousSummary = summaryView;
         summaryView = layout.split ? new SummaryView(this::addRenderableWidget, layout.detailLeft, layout.detailTop, layout.detailRight, layout.detailBottom, layout.compact, true) : null;
+        if (summaryView != null && previousSummary != null) summaryView.recentOffset = previousSummary.recentOffset;
         filteredSource = null;
         tick();
         reveal(selectedIndex());
@@ -659,7 +675,7 @@ public final class AdaptationScreen extends Screen {
 
     /** One line at the bottom: what a click does where the mouse is, or the keys in frames, the most useful first. */
     private void renderStatus(GuiGraphics g, int mouseX, int mouseY) {
-        int row = rowAt(mouseX, mouseY), x = layout.left + 10, room = look.getX() - 92 - x;
+        int row = rowAt(mouseX, mouseY), x = layout.left + 10, room = swordAbilities.getX() - 10 - x;
         if (row >= 0 && visibleEntries.get(row).learned() != null && mouseX >= switchEdge()) {
             g.drawString(font, fit(font, Component.translatable("gui.adaptationwheel.status.toggle").getString(), room), x, layout.statusY, MUTED, false);
             return;
@@ -975,7 +991,7 @@ public final class AdaptationScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
         if (picking || fixing()) return true;
-        if (summarySelected() && summaryView != null && summaryView.scrollHits(mouseX, mouseY, delta)) return true;
+        if (summarySelected() && summaryView != null && summaryView.scroll(mouseX, mouseY, delta)) return true;
         if (detail != null && detail.contains(mouseX, mouseY)) return summarySelected() || detail.mouseScrolled(delta);
         scroll = Mth.clamp(scroll - (int) (delta * layout.row * 2), 0, maxScroll);
         return true;
@@ -1756,7 +1772,7 @@ public final class AdaptationScreen extends Screen {
         private final Tab hits;
         private final java.text.NumberFormat heartsFormat;
         private boolean showHits;
-        private int hitScroll;
+        private int hitScroll, recentOffset;
         private List<GuardHit> drawnHits = List.of();
         private int drawnScroll;
         /** The counters' boxes of the last frame: x, y, width, height and the group each leaves in the list. */
@@ -1806,10 +1822,17 @@ public final class AdaptationScreen extends Screen {
             return showHits && x >= x0 && x < x1 && y >= hitsTop() && y < y1;
         }
 
-        boolean scrollHits(double x, double y, double delta) {
-            if (!insideHits(x, y)) return false;
-            hitScroll = Mth.clamp(hitScroll - (int) (delta * hitPitch()), 0, maxHitScroll(JOURNAL.recentHits()));
-            return true;
+        boolean scroll(double x, double y, double delta) {
+            if (insideHits(x, y)) {
+                hitScroll = Mth.clamp(hitScroll - (int) (delta * hitPitch()), 0, maxHitScroll(JOURNAL.recentHits()));
+                return true;
+            }
+            if (!showHits && x >= recentLeft() && x < x1 && y >= at.recentHeader(hitsTop()) && y < y1) {
+                var rows = at.recentRows(hitsTop(), y1, JOURNAL.recent().size());
+                recentOffset = rows.offset(recentOffset, delta);
+                return true;
+            }
+            return false;
         }
 
         private String link(GuardHit hit) {
@@ -1976,9 +1999,8 @@ public final class AdaptationScreen extends Screen {
                 g.fill(rx, tipY, rx + 2, tipY + 20, GOLD);
                 parts(g, font, tip, rx + 8, tipY + 6, rw - 16);
             }
-            int by = top + card + (dense ? 6 : 9), middle = x0 + at.middle();
-            renderCategories(g, items, by, middle);
-            renderRecent(g, middle + 8, by);
+            renderCategories(g, items, at.recentHeader(top), x0 + at.middle());
+            renderRecent(g, top);
         }
 
         /** The wheel and its ring of marks, batched as runs of one colour. */
@@ -2132,22 +2154,35 @@ public final class AdaptationScreen extends Screen {
             bar(g, right - 40 - barWidth, y + 3, barWidth, 3, best / 100f, category.off() ? dim(profile.color) : profile.color);
         }
 
+        private int recentLeft() { return x0 + at.middle() + 8; }
+
         /** «Недавно»: the wheel's events of this game, newest first. */
-        private void renderRecent(GuiGraphics g, int left, int by) {
-            int y = section(g, Component.translatable("gui.adaptationwheel.summary.recent"), left, x1, by) + (dense ? 0 : 1);
+        private void renderRecent(GuiGraphics g, int top) {
+            int left = recentLeft(), y = at.recentTop(top);
+            section(g, Component.translatable("gui.adaptationwheel.summary.recent"), left, x1, at.recentHeader(top));
             List<WheelJournal.Event> events = JOURNAL.recent();
+            var rows = at.recentRows(top, y1, events.size());
+            recentOffset = rows.offset(recentOffset, 0);
             if (events.isEmpty()) {
                 for (FormattedCharSequence line : font.split(Component.translatable("gui.adaptationwheel.summary.recent.empty"), x1 - left - 4)) {
+                    if (y + font.lineHeight > y1) break;
                     g.drawString(font, line, left, y, FAINT, false);
                     y += 10;
                 }
                 return;
             }
             long now = System.currentTimeMillis();
-            int pitch = dense ? 10 : 21, count = Math.min(events.size(), Math.max(0, (y1 - y) / pitch));
+            int pitch = at.recentPitch(), count = rows.shown(), right = x1;
+            if (rows.maxOffset() > 0) {
+                int visible = count * pitch, thumb = Math.max(8, visible * count / events.size());
+                int thumbTop = y + (visible - thumb) * recentOffset / rows.maxOffset();
+                g.fill(x1 - 3, y, x1, y + visible, TRACK);
+                g.fill(x1 - 3, thumbTop, x1, thumbTop + thumb, GOLD);
+                right -= 7;
+            }
             if (!dense && count > 1) g.fill(left + 5, y + 4, left + 6, y + (count - 1) * pitch + 6, RULE);
             for (int i = 0; i < count; i++, y += pitch) {
-                WheelJournal.Event event = events.get(i);
+                WheelJournal.Event event = events.get(recentOffset + i);
                 int color = event.wheel() ? GOLD : colorOf(event.key(), event.profile());
                 int[] icon = event.wheel() ? WHEEL_GLYPH : CategoryIcons.forKey(event.key(), event.profile());
                 String name = event.wheel() ? "" : nameOf(event.key(), event.translationKey());
@@ -2162,17 +2197,17 @@ public final class AdaptationScreen extends Screen {
                 String when = ago(now - event.at(), dense);
                 if (dense) {
                     icon(g, icon, left, y, color);
-                    g.drawString(font, fit(font, text, x1 - left - 16 - font.width(when)), left + 11, y, textColor, false);
-                    g.drawString(font, when, x1 - font.width(when), y, FAINT, false);
+                    g.drawString(font, fit(font, text, right - left - 16 - font.width(when)), left + 11, y, textColor, false);
+                    g.drawString(font, when, right - font.width(when), y, FAINT, false);
                     continue;
                 }
                 tile(g, icon, left, y, 11, color, true);
-                g.drawString(font, fit(font, text, x1 - left - 16), left + 16, y, textColor, false);
+                g.drawString(font, fit(font, text, right - left - 16), left + 16, y, textColor, false);
                 List<Part> second = new ArrayList<>();
                 if (event.protects() && (event.kind() == WheelJournal.Kind.STAGE || event.kind() == WheelJournal.Kind.FINISHED))
                     second.add(part(Component.translatable("gui.adaptationwheel.event.protection", event.percent()).getString() + " · ", MUTED));
                 second.add(part(when, FAINT));
-                parts(g, font, second, left + 16, y + 10, x1 - left - 16);
+                parts(g, font, second, left + 16, y + 10, right - left - 16);
             }
         }
     }
@@ -2191,6 +2226,7 @@ public final class AdaptationScreen extends Screen {
             if (previous != null) {
                 view.chooseHits(previous.showHits);
                 view.hitScroll = previous.hitScroll;
+                view.recentOffset = previous.recentOffset;
             }
         }
 
@@ -2230,7 +2266,7 @@ public final class AdaptationScreen extends Screen {
         }
 
         @Override public boolean mouseScrolled(double x, double y, double delta) {
-            return view.scrollHits(x, y, delta) || super.mouseScrolled(x, y, delta);
+            return view.scroll(x, y, delta) || super.mouseScrolled(x, y, delta);
         }
 
         @Override public boolean keyPressed(int key, int scanCode, int modifiers) {

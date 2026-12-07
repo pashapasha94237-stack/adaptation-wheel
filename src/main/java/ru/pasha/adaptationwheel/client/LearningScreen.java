@@ -38,7 +38,7 @@ import static ru.pasha.adaptationwheel.client.WheelUi.*;
  * definition is under the count and a gold «?» whose tooltip explains the study ({@link #help}). Short or narrow windows get a list of the modes, one tile and the number tiles under them
  * ({@link LearningLayout}). Keys 1/2/3 pick a mode, ←→ move between the tiles.
  */
-public final class LearningScreen extends Screen {
+public final class LearningScreen extends Screen implements AdaptationScreen.Child {
     private static final String KEY = "learning.adaptationwheel.";
     private static final String MODEL_KEY = "gui.adaptationwheel.options.local_model.";
     private static final int PICK = 0xFF2A2330, PICK_HOT = 0xFF342C39, STRIP = 0xFF3A2418, KEY_BG = 0xFF2C2632,
@@ -643,6 +643,7 @@ public final class LearningScreen extends Screen {
     }
 
     @Override public void onClose() { minecraft.setScreen(parent); }
+    @Override public Screen menuParent() { return parent; }
     @Override public boolean isPauseScreen() { return false; }
 
     // ----- widgets -----

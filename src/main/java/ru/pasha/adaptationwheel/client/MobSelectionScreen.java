@@ -17,9 +17,10 @@ import ru.pasha.adaptationwheel.core.MobSelectionModel;
 import ru.pasha.adaptationwheel.integration.ConfiguredMobSelectionAccess;
 
 /** The sword's mob picker stages a selection in the screen that opened it. */
-public final class MobSelectionScreen extends Screen {
+public final class MobSelectionScreen extends Screen implements AdaptationScreen.Child {
     private static final String HELP = "gui.adaptationwheel.mob_picker.";
     private final Screen parent;
+
     private final BiConsumer<List<String>, Map<String,Double>> save;
     private final double defaultMultiplier;
     private final MobSelectionModel model;
@@ -32,6 +33,8 @@ public final class MobSelectionScreen extends Screen {
     private int page,rows,left,panelWidth,footer;
     private boolean selectedOnly,saveFailed,updating;
     private String query="";
+
+    @Override public Screen menuParent() { return parent; }
     public MobSelectionScreen(ConfiguredMobSelectionAccess.Session session) {
         this((Screen)session.parent(),session.initial(),session.initialMultipliers(),session.defaultMultiplier(),session::stage);
     }

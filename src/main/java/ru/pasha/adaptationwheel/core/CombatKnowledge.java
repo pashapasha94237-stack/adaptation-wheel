@@ -18,6 +18,11 @@ public final class CombatKnowledge {
                           String previousProfile,String revisedProfile,String advisor) {
         public static final Summary EMPTY=new Summary(0,0,0,0,"","","","","","","",0,"","","","local");
         public Summary {variants=Math.max(0,variants);verified=Math.max(0,verified);leaks=Math.max(0,leaks);maxLeak=Double.isFinite(maxLeak)?Math.max(0,Math.min(1_000_000,maxLeak)):0;owner=clean(owner,128);direct=clean(direct,128);damage=clean(damage,128);effects=clean(effects,256);range=clean(range,24);flow=clean(flow,512);phase=clean(phase,64);intervalTicks=bound(intervalTicks,12000);predicted=clean(predicted,256);previousProfile=profile(previousProfile);revisedProfile=profile(revisedProfile);if(previousProfile.isEmpty()||revisedProfile.isEmpty()){previousProfile="";revisedProfile="";}advisor=advisor!=null&&ADVISORS.contains(advisor)?advisor:"local";}
+        private Summary withoutPendingAdvisor(){
+            if(!advisor.equals("deep_wait")&&!advisor.equals("pending"))return this;
+            return new Summary(variants,verified,leaks,maxLeak,owner,direct,damage,effects,range,flow,phase,
+                    intervalTicks,predicted,previousProfile,revisedProfile,"local");
+        }
     }
     public record Saved(String key,List<String> fingerprints,Summary summary){}
     public record Transition(String prefix,String next,int count){}
@@ -120,11 +125,11 @@ public final class CombatKnowledge {
     public void protection(String key,boolean leaked,double loss){Entry e=entry(key);if(e==null)return;Summary s=e.s;e.s=new Summary(s.variants(),more(s.verified(),!leaked),more(s.leaks(),leaked),Math.max(s.maxLeak(),leaked?loss:0),s.owner(),s.direct(),s.damage(),s.effects(),s.range(),s.flow(),s.phase(),s.intervalTicks(),s.predicted(),s.previousProfile(),s.revisedProfile(),s.advisor());}
     public void revised(String key,AdaptationProfile previous,AdaptationProfile revised){if(previous==null||previous==revised)return;Entry e=entry(key);if(e==null)return;Summary s=e.s;e.s=new Summary(s.variants(),s.verified(),s.leaks(),s.maxLeak(),s.owner(),s.direct(),s.damage(),s.effects(),s.range(),s.flow(),s.phase(),s.intervalTicks(),s.predicted(),previous.name(),revised.name(),s.advisor());}
     public void advisor(String key,String mode){Entry e=entry(key);if(e==null)return;Summary s=e.s;e.s=new Summary(s.variants(),s.verified(),s.leaks(),s.maxLeak(),s.owner(),s.direct(),s.damage(),s.effects(),s.range(),s.flow(),s.phase(),s.intervalTicks(),s.predicted(),s.previousProfile(),s.revisedProfile(),mode);}
-    public List<Saved> save(){return entries.entrySet().stream().map(e->new Saved(e.getKey(),List.copyOf(e.getValue().variants),e.getValue().s)).toList();}
+    public List<Saved> save(){return entries.entrySet().stream().map(e->new Saved(e.getKey(),List.copyOf(e.getValue().variants),e.getValue().s.withoutPendingAdvisor())).toList();}
     /** Ordered unit observations retain recency using the original three-field save format. */
     public List<Transition> transitions(){var out=new ArrayList<Transition>();transitions.forEach((prefix,next)->next.recent.forEach(token->out.add(new Transition(prefix,token,1))));return List.copyOf(out);}
     public static CombatKnowledge restore(List<Saved> saved,List<Transition> history){
-        var k=new CombatKnowledge();for(Saved row:saved.stream().filter(Objects::nonNull).toList()){Entry e=k.entry(row.key());if(e==null||row.summary()==null)continue;e.s=withoutLiveHints(row.summary());if(row.fingerprints()!=null)row.fingerprints().stream().filter(s->s!=null&&s.length()<=36).forEach(e.variants::add);}
+        var k=new CombatKnowledge();for(Saved row:saved.stream().filter(Objects::nonNull).toList()){Entry e=k.entry(row.key());if(e==null||row.summary()==null)continue;e.s=withoutLiveHints(row.summary().withoutPendingAdvisor());if(row.fingerprints()!=null)row.fingerprints().stream().filter(s->s!=null&&s.length()<=36).forEach(e.variants::add);}
         var grouped=new LinkedHashMap<String,List<Transition>>();
         for(Transition t:history.stream().filter(Objects::nonNull).toList()){
             if(t.prefix()==null||t.next()==null||t.prefix().length()>768||t.next().length()>280||t.count()<=0)continue;

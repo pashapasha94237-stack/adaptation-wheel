@@ -15,10 +15,10 @@ recorded earlier (`DistantHorizons.sqlite` files) stays on disk and can be
 deleted by hand; Distant Horizons can still be installed as a separate mod.
 Adapt Boost's optional Distant Horizons lightmap optimisation only applies then.
 
-## Adapt Boost 1.8.3 (mod ID `pashaboost`, formerly Pasha Boost)
+## Adapt Boost 1.8.5 (mod ID `pashaboost`, formerly Pasha Boost)
 
-- Packaged as `META-INF/jarjar/adapt-boost-1.20.1-forge-1.8.3.jar`.
-- SHA-256: `21eebabe39664cc5a0575af50fbe12c6cb43b2d434b1cf0b22eef4221f7e45b0`.
+- Packaged as `META-INF/jarjar/adapt-boost-1.20.1-forge-1.8.5.jar`.
+- SHA-256: `c35462f232ebe6c19f118a7cc2a67b469d4a94ac619a552a4cfc0fd8a07579d7`.
 - Licence: **MIT** for Adapt Boost's original code. Two classes derived from
   ModernFix (`CompactGlyphRows`, `UnihexGlyphMixin`) remain **LGPL-3.0-or-later**;
   the FerriteCore-derived memory classes remain **MIT** (copyright malte0811).
@@ -28,7 +28,7 @@ Adapt Boost's optional Distant Horizons lightmap optimisation only applies then.
 - Ideas (no code copied) are credited there to particle_core, Clumps, Dynamic FPS
   (MIT) and to ImmediatelyFast, Embeddium, Sodium, Lithium (LGPL-3.0) and
   MoreCulling (GPL-3.0).
-- Corresponding source: `embedded-src/adapt-boost-1.20.1-forge-1.8.3-sources.zip`
+- Corresponding source: `embedded-src/adapt-boost-1.20.1-forge-1.8.5-sources.zip`
   (Adapt Boost sources, build scripts, third-party licence texts and the full
   ModernFix source archive it derives from).
 - All optimisation stays switched off until the fourth stage of the wheel's

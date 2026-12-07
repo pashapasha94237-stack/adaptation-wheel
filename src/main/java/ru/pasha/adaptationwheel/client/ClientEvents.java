@@ -86,7 +86,7 @@ public final class ClientEvents {
             Minecraft minecraft = Minecraft.getInstance();
             if(event.phase==TickEvent.Phase.END)MetaClient.tick();
             if(event.phase==TickEvent.Phase.END && minecraft.level!=null) {FpsAdaptation.tick();AdaptationScreen.observeJournal();}
-            if (event.phase == TickEvent.Phase.END && AdaptationScreen.showing(minecraft.screen)
+            if (event.phase == TickEvent.Phase.END && AdaptationScreen.requiresWheel(minecraft.screen)
                     && !AdaptationScreen.canOpen(minecraft)) minecraft.setScreen(null);
             if (event.phase == TickEvent.Phase.END && minecraft.level != null && !minecraft.isPaused()) {
                 ClientWheelState.tick();

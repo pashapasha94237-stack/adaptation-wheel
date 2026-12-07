@@ -48,16 +48,16 @@ public final class ExterminationSwordGameTests {
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(java.util.List.of("minecraft:wither","minecraft:warden","minecraft:zombie","minecraft:vex"));
             AdaptationConfig.SWORD_CURSED_MULTIPLIER.set(3.0);
             AdaptationConfig.SWORD_MOB_MULTIPLIERS.set(java.util.List.of("minecraft:wither=4","minecraft:warden=6","minecraft:zombie=1.5","minecraft:creeper=50"));reload(config);
-            actualStrike(h,p,EntityType.WITHER,40);actualStrike(h,p,EntityType.WARDEN,60);actualStrike(h,p,EntityType.ZOMBIE,15);
-            actualStrike(h,p,EntityType.VEX,30);actualStrike(h,p,EntityType.CREEPER,10);
+            actualStrike(h,p,EntityType.WITHER,34);actualStrike(h,p,EntityType.WARDEN,51);actualStrike(h,p,EntityType.ZOMBIE,12.75F);
+            actualStrike(h,p,EntityType.VEX,25.5F);actualStrike(h,p,EntityType.CREEPER,8.5F);
             AdaptationConfig.SWORD_CURSED_MULTIPLIER.set(5.0);
             AdaptationConfig.SWORD_MOB_MULTIPLIERS.set(java.util.List.of("minecraft:wither=4","minecraft:warden=0","minecraft:zombie=1.5"));reload(config);
-            actualStrike(h,p,EntityType.WITHER,40);actualStrike(h,p,EntityType.WARDEN,0);actualStrike(h,p,EntityType.VEX,50);
+            actualStrike(h,p,EntityType.WITHER,34);actualStrike(h,p,EntityType.WARDEN,0);actualStrike(h,p,EntityType.VEX,42.5F);
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(java.util.List.of("minecraft:vex"));reload(config);
-            actualStrike(h,p,EntityType.WITHER,20);actualStrike(h,p,EntityType.WARDEN,10);
+            actualStrike(h,p,EntityType.WITHER,17);actualStrike(h,p,EntityType.WARDEN,8.5F);
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(java.util.List.of("minecraft:wither","minecraft:warden"));
             AdaptationConfig.SWORD_MOB_MULTIPLIERS.set(java.util.List.of());reload(config);
-            actualStrike(h,p,EntityType.WITHER,50);actualStrike(h,p,EntityType.WARDEN,50);
+            actualStrike(h,p,EntityType.WITHER,42.5F);actualStrike(h,p,EntityType.WARDEN,42.5F);
             check(h,p.getMainHandItem()==original,"Individual multiplier edits work on the same held sword");
         }finally{
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(oldTargets);AdaptationConfig.SWORD_MOB_MULTIPLIERS.set(oldRules);AdaptationConfig.SWORD_CURSED_MULTIPLIER.set(oldCommon);reload(config);
@@ -74,15 +74,15 @@ public final class ExterminationSwordGameTests {
         TestPlayer p=new TestPlayer(h.getLevel());p.stopUsingItem();p.setOnGround(true);ItemStack original=p.getMainHandItem();
         try {
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(java.util.List.of("minecraft:creeper","minecraft:zombie","examplemod:missing_spirit"));reload(config);
-            actualStrike(h,p,EntityType.CREEPER,40);actualStrike(h,p,EntityType.ZOMBIE,40);
-            actualStrike(h,p,EntityType.WITHER,20);actualStrike(h,p,EntityType.WARDEN,10);actualStrike(h,p,EntityType.VEX,10);
-            actualStrike(h,p,EntityType.ZOMBIE_VILLAGER,20);
+            actualStrike(h,p,EntityType.CREEPER,34);actualStrike(h,p,EntityType.ZOMBIE,34);
+            actualStrike(h,p,EntityType.WITHER,17);actualStrike(h,p,EntityType.WARDEN,8.5F);actualStrike(h,p,EntityType.VEX,8.5F);
+            actualStrike(h,p,EntityType.ZOMBIE_VILLAGER,17);
             check(h,ru.pasha.adaptationwheel.core.SwordSettings.current().specialMobs().contains("examplemod:missing_spirit"),"Unknown mod IDs are retained without affecting existing creatures");
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(java.util.List.of());reload(config);
-            actualStrike(h,p,EntityType.CREEPER,10);actualStrike(h,p,EntityType.ZOMBIE,20);actualStrike(h,p,EntityType.WITHER,20);
+            actualStrike(h,p,EntityType.CREEPER,8.5F);actualStrike(h,p,EntityType.ZOMBIE,17);actualStrike(h,p,EntityType.WITHER,17);
             check(h,ru.pasha.adaptationwheel.core.SwordSettings.current().specialMobs().isEmpty(),"An explicitly empty list never falls back to defaults or legacy tags");
             AdaptationConfig.SWORD_SPECIAL_MOBS.set(java.util.List.of("minecraft:wither"));reload(config);
-            actualStrike(h,p,EntityType.WITHER,40);actualStrike(h,p,EntityType.WARDEN,10);
+            actualStrike(h,p,EntityType.WITHER,34);actualStrike(h,p,EntityType.WARDEN,8.5F);
             check(h,p.getMainHandItem()==original,"All list edits apply to the same held sword without recreating it");
         }finally{AdaptationConfig.SWORD_SPECIAL_MOBS.set(old);reload(config);}
         h.succeed();
@@ -93,9 +93,9 @@ public final class ExterminationSwordGameTests {
         for(EntityType<? extends LivingEntity> type:java.util.List.of(EntityType.WITHER,EntityType.WARDEN,EntityType.ELDER_GUARDIAN,
                 EntityType.GHAST,EntityType.VEX,EntityType.WITHER_SKELETON)) {
             check(h,ExterminationSwordEvents.energyMultiplier(type.create(h.getLevel()))==4,"Built-in roster receives x4: "+type);
-            actualStrike(h,p,type,40);
+            actualStrike(h,p,type,34);
         }
-        actualStrike(h,p,EntityType.ZOMBIE,20);actualStrike(h,p,EntityType.SKELETON,20);actualStrike(h,p,EntityType.COW,10);
+        actualStrike(h,p,EntityType.ZOMBIE,17);actualStrike(h,p,EntityType.SKELETON,17);actualStrike(h,p,EntityType.COW,8.5F);
         check(h,ExterminationSwordEvents.energyMultiplier(EntityType.ENDER_DRAGON.create(h.getLevel()))==1,"Boss status alone does not mark unrelated creatures as spirits");
         h.succeed();
     }
@@ -112,19 +112,19 @@ public final class ExterminationSwordGameTests {
         try {
             var targets=new java.util.ArrayList<String>(oldMobs);targets.add("minecraft:zombie_villager");AdaptationConfig.SWORD_SPECIAL_MOBS.set(targets);
             AdaptationConfig.SWORD_BASE_DAMAGE.set(5.5);AdaptationConfig.SWORD_UNDEAD_MULTIPLIER.set(1.5);AdaptationConfig.SWORD_CURSED_MULTIPLIER.set(3.0);reload(config);
-            actualStrike(h,p,EntityType.COW,5.5F);
-            actualStrike(h,p,EntityType.ZOMBIE,8.25F);
-            actualStrike(h,p,EntityType.VEX,16.5F);
-            actualStrike(h,p,EntityType.ZOMBIE_VILLAGER,16.5F);
+            actualStrike(h,p,EntityType.COW,4.675F);
+            actualStrike(h,p,EntityType.ZOMBIE,7.0125F);
+            actualStrike(h,p,EntityType.VEX,14.025F);
+            actualStrike(h,p,EntityType.ZOMBIE_VILLAGER,14.025F);
             AdaptationConfig.SWORD_BASE_DAMAGE.set(25.0);reload(config);
-            actualStrike(h,p,EntityType.COW,25);actualStrike(h,p,EntityType.ZOMBIE,37.5F);actualStrike(h,p,EntityType.VEX,75);
+            actualStrike(h,p,EntityType.COW,21.25F);actualStrike(h,p,EntityType.ZOMBIE,31.875F);actualStrike(h,p,EntityType.VEX,63.75F);
             check(h,p.getMainHandItem()==originalSword,"Configuration edits update an already held sword without recreating or swapping it");
             UUID otherModifier=UUID.randomUUID();
             p.getAttribute(Attributes.ATTACK_DAMAGE).addTransientModifier(new AttributeModifier(otherModifier,"Other mod strength",2,AttributeModifier.Operation.ADDITION));
-            ExterminationSwordItem.refreshHeldDamage(p);actualStrike(h,p,EntityType.COW,27);
+            ExterminationSwordItem.refreshHeldDamage(p);actualStrike(h,p,EntityType.COW,22.95F,2);
             p.getAttribute(Attributes.ATTACK_DAMAGE).removeModifier(otherModifier);
             AdaptationConfig.SWORD_UNDEAD_MULTIPLIER.set(0.0);reload(config);actualStrike(h,p,EntityType.ZOMBIE,0);
-            actualStrike(h,p,EntityType.VEX,75);
+            actualStrike(h,p,EntityType.VEX,63.75F);
             AdaptationConfig.SWORD_BASE_DAMAGE.set(0.0);reload(config);actualStrike(h,p,EntityType.COW,0);
         }finally{
             AdaptationConfig.SWORD_BASE_DAMAGE.set(oldBase);AdaptationConfig.SWORD_UNDEAD_MULTIPLIER.set(oldUndead);AdaptationConfig.SWORD_CURSED_MULTIPLIER.set(oldCursed);AdaptationConfig.SWORD_SPECIAL_MOBS.set(oldMobs);reload(config);
@@ -132,19 +132,23 @@ public final class ExterminationSwordGameTests {
         h.succeed();
     }
     private static void actualStrike(GameTestHelper h,TestPlayer p,EntityType<? extends LivingEntity> type,float expected) {
+        actualStrike(h,p,type,expected,0);
+    }
+    private static void actualStrike(GameTestHelper h,TestPlayer p,EntityType<? extends LivingEntity> type,float expected,double extraAttribute) {
         LivingEntity target=type.create(h.getLevel());target.setPos(0,100,1);
         target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(200);target.setHealth(200);target.getAttribute(Attributes.ARMOR).setBaseValue(0);
         p.attack(target);
         check(h,Math.abs(target.getHealth()-(200-expected))<1e-4,"Real player attack on "+type+" expected "+expected+" damage, got "+(200-target.getHealth()));
-        check(h,Math.abs(p.getAttributeValue(Attributes.ATTACK_DAMAGE)-ru.pasha.adaptationwheel.core.SwordSettings.current().baseDamage())<1e-4 || expected==27,"Held attack attribute uses configured base damage");
+        double base=ru.pasha.adaptationwheel.core.SwordSettings.current().baseDamage();
+        check(h,Math.abs(p.getAttributeValue(Attributes.ATTACK_DAMAGE)-(base+extraAttribute))<1e-4,"Held attack attribute preserves configured base damage and independent modifiers");
     }
     private static void reload(ModConfig config){AdaptationConfig.SPEC.afterReload();AdaptationConfig.changed(new ModConfigEvent.Reloading(config));}
     @GameTest(template="empty",timeoutTicks=60)
     public static void positiveEnergyChangesRealMeleeDamageAndRespectsEquipment(GameTestHelper h) {
         TestPlayer p=new TestPlayer(h.getLevel());
-        checkDamage(h,p,EntityType.COW,10,p.damageSources().playerAttack(p));
-        checkDamage(h,p,EntityType.ZOMBIE,20,p.damageSources().playerAttack(p));
-        checkDamage(h,p,EntityType.VEX,40,p.damageSources().playerAttack(p));
+        checkDamage(h,p,EntityType.COW,8.5F,p.damageSources().playerAttack(p));
+        checkDamage(h,p,EntityType.ZOMBIE,17,p.damageSources().playerAttack(p));
+        checkDamage(h,p,EntityType.VEX,34,p.damageSources().playerAttack(p));
         var arrow=EntityType.ARROW.create(h.getLevel());arrow.setOwner(p);
         checkDamage(h,p,EntityType.ZOMBIE,10,p.damageSources().arrow(arrow,p));
         p.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.IRON_SWORD));

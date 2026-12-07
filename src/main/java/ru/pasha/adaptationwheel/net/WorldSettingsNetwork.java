@@ -94,10 +94,8 @@ public final class WorldSettingsNetwork {
         Result result = allowedNow(SAVES, player, 6) ? apply(player, edit.scope(), edit.changes()) : Result.BUSY;
         if (result == Result.SAVED) {
             Snapshot snapshot = snapshot(edit.scope());
-            if (snapshot != null) {
-                for (ServerPlayer viewer : player.serverLevel().getServer().getPlayerList().getPlayers())
-                    sendSnapshot(channel, viewer, snapshot);
-            }
+            for (ServerPlayer viewer : player.serverLevel().getServer().getPlayerList().getPlayers())
+                sendSnapshot(channel, viewer, edit.scope(), snapshot);
         } else if (result == Result.CONFLICT) {
             sync(channel, player, edit.scope());
         }
@@ -105,14 +103,17 @@ public final class WorldSettingsNetwork {
     }
 
     private static void sync(SimpleChannel channel, ServerPlayer player, Scope scope) {
-        if (player.connection.connection.isMemoryConnection()) return;
-        Snapshot snapshot = snapshot(scope);
-        if (snapshot != null) sendSnapshot(channel, player, snapshot);
+        sendSnapshot(channel, player, scope, player.connection.connection.isMemoryConnection() ? null : snapshot(scope));
     }
 
-    private static void sendSnapshot(SimpleChannel channel, ServerPlayer player, Snapshot snapshot) {
-        if (!player.connection.connection.isMemoryConnection() && channel.isRemotePresent(player.connection.connection))
+    private static void sendSnapshot(SimpleChannel channel, ServerPlayer player, Scope scope, Snapshot snapshot) {
+        var connection = player.connection.connection;
+        if (connection.isMemoryConnection()) {
+            // The integrated server and its host share the same Forge spec. Only notify the host's UI.
+            channel.send(PacketDistributor.PLAYER.with(() -> player), new Snapshot(scope, new byte[0]));
+        } else if (snapshot != null && channel.isRemotePresent(connection)) {
             channel.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
+        }
     }
 
     private static Snapshot snapshot(Scope scope) {
@@ -170,12 +171,13 @@ public final class WorldSettingsNetwork {
 
     private static final class ClientMessages {
         static void sync(Snapshot snapshot) {
-            if (!snapshot.scope().world || net.minecraft.client.Minecraft.getInstance().hasSingleplayerServer()) return;
-            var config = ConfigWatch.loaded(snapshot.scope().spec);
-            if (config != null) {
+            if (!snapshot.scope().world) return;
+            if (!net.minecraft.client.Minecraft.getInstance().hasSingleplayerServer()) {
+                var config = ConfigWatch.loaded(snapshot.scope().spec);
+                if (config == null || snapshot.data().length == 0) return;
                 config.acceptSyncedConfig(snapshot.data());
-                ru.pasha.adaptationwheel.client.WheelSettingsScreen.worldUpdated(snapshot.scope());
             }
+            ru.pasha.adaptationwheel.client.WheelSettingsScreen.worldUpdated(snapshot.scope());
         }
 
         static void reply(Reply reply) {

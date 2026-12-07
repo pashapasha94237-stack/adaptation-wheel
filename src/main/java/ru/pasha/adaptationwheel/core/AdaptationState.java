@@ -5,6 +5,7 @@ import java.util.*;
 public final class AdaptationState {
     public static final int DURATION_TICKS = 400;
     public static final int MAX_BONUS_HITS = 1_000_000;
+    private static final String WITHER_EFFECT = "effect:minecraft:wither";
     private boolean enabled = true;
     private boolean nightVisionEnabled = true;
     private long revision;
@@ -124,8 +125,24 @@ public final class AdaptationState {
     }
     /** Finished sources the analyzer puts in this category, the given one aside: a manual fix leaves other rows' times alone. */
     public int mastered(AdaptationProfile profile,String except) {
-        int count=0;for(var e:entries.entrySet())if(e.getValue().profile==profile&&e.getValue().stage>=4&&!e.getKey().equals(except))count++;
+        boolean excludeWitherEffect=excludesWitherEffect(except);
+        int count=0;
+        for(var e:entries.entrySet())
+            if(e.getValue().profile==profile && e.getValue().stage>=4 && !e.getKey().equals(except)
+                    && !(excludeWitherEffect && e.getKey().equals(WITHER_EFFECT)))count++;
         return count;
+    }
+    private static boolean excludesWitherEffect(String key) {
+        // Roses teach the debuff. The Wither and its skull impact are separate sources.
+        return "mob:minecraft:wither".equals(key) || "damage:minecraft:wither_skull".equals(key);
+    }
+    private AdaptationProfile masteredWitherEffect() {
+        Progress effect=entries.get(WITHER_EFFECT);
+        return effect!=null && effect.stage>=4 ? effect.profile : null;
+    }
+    private static int experienceExclusions(String key,Progress progress,AdaptationProfile witherEffect) {
+        int self=progress.stage>=4?1:0;
+        return self+(witherEffect!=null && witherEffect==progress.profile && excludesWitherEffect(key)?1:0);
     }
     private Map<AdaptationProfile,Integer> masteredByProfile() {
         Map<AdaptationProfile,Integer> counts=new EnumMap<>(AdaptationProfile.class);
@@ -143,9 +160,10 @@ public final class AdaptationState {
     /** The same for every row at once (a sync), counting the finished sources only once. */
     public Map<String,Integer> experiencePercents() {
         Map<AdaptationProfile,Integer> mastered=masteredByProfile();
+        AdaptationProfile witherEffect=masteredWitherEffect();
         Map<String,Integer> result=new HashMap<>();
         entries.forEach((key,p) -> {
-            int percent=experiencePercent(p,mastered.getOrDefault(p.profile,0)-(p.stage>=4?1:0));
+            int percent=experiencePercent(p,mastered.getOrDefault(p.profile,0)-experienceExclusions(key,p,witherEffect));
             if(percent>0)result.put(key,percent);
         });
         return result;
@@ -220,12 +238,17 @@ public final class AdaptationState {
         return tick(equipped,Set.of());
     }
     public List<String> tick(boolean equipped,Set<String> newlyStarted) {
+        return tick(equipped,newlyStarted,key -> true);
+    }
+    public List<String> tick(boolean equipped,Set<String> newlyStarted,java.util.function.Predicate<String> canTick) {
         if (!enabled || !equipped) return List.of();
         List<String> completed = new ArrayList<>();
         Map<AdaptationProfile,Integer> masteredBefore = masteredByProfile();
+        AdaptationProfile witherEffect=masteredWitherEffect();
         entries.forEach((key,p) -> {
-            if (!p.enabled || !p.running || newlyStarted.contains(key) || p.stage >= (p.boss ? 5 : 4) || !canProgress(p.boss,p.stage)) return;
-            p.work += speedFor(p.hits) + experiencePercent(p,masteredBefore.getOrDefault(p.profile,0) - (p.stage >= 4 ? 1 : 0)) / 100.0;
+            if (!p.enabled || !p.running || newlyStarted.contains(key) || !canTick.test(key) || p.stage >= (p.boss ? 5 : 4) || !canProgress(p.boss,p.stage)) return;
+            p.work += speedFor(p.hits) + experiencePercent(p,masteredBefore.getOrDefault(p.profile,0)
+                    - experienceExclusions(key,p,witherEffect)) / 100.0;
             if (p.work + 1.0E-7 >= AdaptationTimings.analysisDuration(key,category(p),planned(p),p.stage,p.activeDuration)) {
                 p.stage++; p.work = 0; p.hits = 0;
                 p.running = p.stage < (p.boss ? 5 : 4);

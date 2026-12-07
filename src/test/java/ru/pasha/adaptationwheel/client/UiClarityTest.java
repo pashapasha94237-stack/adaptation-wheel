@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
+import ru.pasha.adaptationwheel.core.MetaMechanic;
 import ru.pasha.adaptationwheel.core.StageDurations;
 import ru.pasha.adaptationwheel.net.WheelEntry;
 
@@ -14,9 +15,24 @@ public final class UiClarityTest {
         groups();
         hints();
         hud();
+        hudProtection();
         realTime();
         completions();
         System.out.println("UiClarityTest: 16 distinct category icons, grouped list rows, whole key hints, HUD under effects and within a third, real time left, lit stages passed.");
+    }
+
+    private static void hudProtection() {
+        check(AdaptationOverlay.showsProtection(metaEntry(MetaMechanic.VOID_FALL)),
+            "The HUD displays the protection supplied for a void fall");
+        check(!AdaptationOverlay.showsProtection(metaEntry(MetaMechanic.KEEP_ITEMS)),
+            "A utility entry with no damage reduction shows no protection");
+        WheelEntry fps=new WheelEntry(FpsAdaptation.KEY,"",true,false,1,0,0,true,true);
+        check(!AdaptationOverlay.showsProtection(fps),"The client-only FPS row shows its own stage labels");
+    }
+
+    private static WheelEntry metaEntry(MetaMechanic mechanic) {
+        return new WheelEntry(mechanic.key,"",true,false,1,0,0,true,true,AdaptationProfile.ENVIRONMENT,
+            MetaMechanic.TIMES,0,MetaMechanic.protections(mechanic.key));
     }
 
     private static void icons() {

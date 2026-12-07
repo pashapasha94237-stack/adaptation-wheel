@@ -10,7 +10,9 @@ public final class ClientWheelStateTest {
         clockRateChangesWithoutJump();
         exactRatesBetweenUpdates();
         delayedSnapshotsKeepTheSameRate();
+        slowServerCountdownDoesNotRewind();
         slowServerCannotAccumulatePredictionDrift();
+        countdownHonorsStageChangesAndWorkResets();
         classicMotionKeepsItsPose();
         ClientWheelState.clear();
         accept(true,true,entry(3,true,true,true),3);
@@ -36,7 +38,7 @@ public final class ClientWheelStateTest {
         float finished=state().turn(0);ticks(100);
         close(state().turn(0),finished,"Completed existence adaptation stops rotating");
         ClientWheelState.clear();
-        System.out.println("ClientWheelStateTest: continuous existence rotation, sync, pause and completion passed.");
+        System.out.println("ClientWheelStateTest: normal and slow server clocks, jitter, pause, reset and wheel rotation passed.");
     }
     private static void classicMotionKeepsItsPose() {
         ClientWheelState.clear();
@@ -121,6 +123,46 @@ public final class ClientWheelStateTest {
         }
         ClientWheelState.clear();
     }
+    private static void slowServerCountdownDoesNotRewind() {
+        ClientWheelState.clear();
+        ClientWheelState.accept(ID,true,true,true,List.of(),0,80);
+        ticks(40);
+        WheelEntry initial=fall(1,400);
+        sync(initial,100);
+        double speed=initial.speed();
+        ticks(40);
+        float before=state().remaining(initial,0);
+        linearClose(before/20.0,27.20,"A 10 TPS heartbeat advances the countdown by 20 server ticks");
+
+        WheelEntry first=fall(1,400+20*speed);
+        sync(first,120);
+        linearClose(state().remaining(first,0),before,"A steady 10 TPS snapshot must not rewind the countdown");
+        ticks(40);
+        WheelEntry caughtUp=fall(1,400+40*speed);
+        sync(caughtUp,140);
+        before=state().remaining(caughtUp,0);
+        linearClose(before,600-40*speed,"A second 10 TPS snapshot stays in sync");
+
+        ticks(25);
+        float delayedPrediction=state().remaining(caughtUp,.5f);
+        linearClose(delayedPrediction,before-12.75*speed,"At 10 TPS fractional frames advance at half the client rate");
+        WheelEntry delayed=fall(1,400+50*speed);
+        sync(delayed,150);
+        linearClose(state().remaining(delayed,.5f),delayedPrediction,"Five client ticks of jitter preserve a slow countdown");
+
+        ticks(15);
+        WheelEntry onTime=fall(1,400+60*speed);
+        sync(onTime,160);
+        linearClose(state().remaining(onTime,0),before-20*speed,"The next heartbeat absorbs the jitter");
+        for (int step=1;step<=5;step++) {
+            ticks(10);
+            sync(fall(1,400+(60+step*10)*speed),160+step*10);
+        }
+        WheelEntry recovered=state().entries().get(0);
+        ticks(10);
+        linearClose(state().remaining(recovered,0),600-120*speed,"The clock follows the server back to 20 TPS");
+        ClientWheelState.clear();
+    }
     private static void slowServerCannotAccumulatePredictionDrift() {
         ClientWheelState.clear();
         var e=new WheelEntry("damage:minecraft:fall","",true,false,1,0,6,true,true);
@@ -133,6 +175,28 @@ public final class ClientWheelStateTest {
             if(projectedWork-work>5*e.speed()+1e-4)throw new AssertionError("Server lag must not accumulate unbounded prediction error");
         }
         ClientWheelState.clear();
+    }
+    private static void countdownHonorsStageChangesAndWorkResets() {
+        ClientWheelState.clear();
+        sync(fall(1,400),100);
+        ticks(40);
+        sync(fall(1,456),120);
+        WheelEntry newStage=fall(2,0);
+        sync(newStage,120);
+        linearClose(state().remaining(newStage,0),newStage.duration(),"A completed stage starts a fresh countdown");
+        sync(fall(2,100),121);
+        ticks(12);
+        sync(fall(2,120),127);
+        WheelEntry reset=fall(2,0);
+        sync(reset,127);
+        linearClose(state().remaining(reset,0),reset.duration(),"An authoritative work reset restarts the same stage");
+        ClientWheelState.clear();
+    }
+    private static WheelEntry fall(int stage,double work) {
+        return new WheelEntry("damage:minecraft:fall","",true,false,stage,work,6,true,true);
+    }
+    private static void sync(WheelEntry entry,long serverTick) {
+        ClientWheelState.accept(ID,true,true,true,List.of(entry),entry.stage(),serverTick);
     }
     private static void clockRateChangesWithoutJump() {
         ClientWheelState.clear();

@@ -2,7 +2,7 @@
 
 <img src="docs/publishing/curseforge-logo.png" alt="Adaptation Wheel" width="112">
 
-**Latest: 4.51.2 — the wheel now requires eight gold ingots around a Nether Star. Main download: Trained + Online Advisor (the advisor stays off until configured).**
+**Current build 4.52.4 removes Underwater Lunge. Main build is Trained + Online Advisor.**
 
 **Wear the wheel. Learn from every hit.** Wear a craftable golden wheel to build resistance to the damage and hazards you survive. Unlock boss immunity and wield the Sword of Extermination.
 
@@ -15,13 +15,13 @@
 
 [Русская версия](README.ru.md) · [Changelog (RU)](CHANGELOG.md) · [Releases](https://github.com/pashapasha94237-stack/adaptation-wheel/releases) · [Report a bug](https://github.com/pashapasha94237-stack/adaptation-wheel/issues)
 
-![Minecraft 1.20.1](https://img.shields.io/badge/Minecraft-1.20.1-5b8c3a) ![Forge 47.4+](https://img.shields.io/badge/Forge-47.4.0%2B-1f6feb) ![Java 17](https://img.shields.io/badge/Java-17-b07219) ![Version 4.51.2](https://img.shields.io/badge/version-4.51.2-d4a017) ![License MIT](https://img.shields.io/badge/license-MIT-green)
+![Minecraft 1.20.1](https://img.shields.io/badge/Minecraft-1.20.1-5b8c3a) ![Forge 47.4+](https://img.shields.io/badge/Forge-47.4.0%2B-1f6feb) ![Java 17](https://img.shields.io/badge/Java-17-b07219) ![Version 4.52.4](https://img.shields.io/badge/version-4.52.4-d4a017) ![License MIT](https://img.shields.io/badge/license-MIT-green)
 
 ![The adaptation menu (J): wheel summary, running adaptations, protection by category](docs/screenshots/menu-summary.jpg)
 
-Every damage source, mob species, harmful effect and condition, from vanilla or from any mod, gets its own adaptation. Four stages take it from **20 % to 100 % protection**; every repeat hit speeds the current stage up; bosses get a fifth stage that ends in immunity and a one-hit kill. A local analyzer (no internet, no language model) classifies attacks from any mod. The wheel also learns 39 non-combat annoyances, unlocks an embedded FPS optimizer and comes with the Sword of Extermination and nine looks.
+The wheel adapts to damage, mob species, harmful effects and conditions, including attacks from other mods. Four stages take it from **20% to 100% protection**. Repeat hits that deal damage speed the current stage up. Bosses get a fifth stage with full protection and a charged sword finisher. The built-in analyzer classifies attacks locally. The wheel also learns 39 non-combat adaptations, unlocks an embedded FPS optimizer, and comes with the Sword of Extermination and nine looks.
 
-The wheel, the sword, and **Adapt Boost 1.8.3** ship in one JAR in the 4.52.0-preview.15.4 build. Distant Horizons can be installed as a separate mod.
+The wheel, the sword, and **Adapt Boost 1.8.5** ship in one JAR in 4.52.4. Distant Horizons can be installed as a separate mod.
 
 ## Contents
 
@@ -51,8 +51,9 @@ The wheel, the sword, and **Adapt Boost 1.8.3** ship in one JAR in the 4.52.0-pr
 - **Craft:** 8 gold ingots around a Nether Star (`/give @s adaptationwheel:wheel`). Right-click wears it in the head slot; the previous helmet goes to your hand. No durability, no armour points.
 - **Adaptation starts with the first hit you survive.** Stages **I–IV** give **20 → 40 → 70 → 100 %** protection against that source. Stage time depends on the category (fire 8/20/32/44 s, physical and projectiles 20/50/80/110 s, magic and bosses 40/80/120/160 s, see the table below). The end of a stage: a sound, one 45° turn of the wheel, a full heal (can be turned off).
 - **Repeat hits accelerate.** Each hit of the same source during a stage adds +30 % to the countdown speed (×1.30, ×1.60, ×1.90…). The menu and HUD show time in «seconds of adaptation at ×1» plus a gold speed chip; a hit flashes «+30% speed». **Element experience:** every mastered source of a category makes new sources of that category start 5 % faster, up to +35 %.
-- **Independent scales.** Every mob species, damage type, effect and condition has its own entry; vanilla zombie variants are folded into one. The strongest applicable protection is used; percentages do not add up.
-- **Stage V — Adaptation to Existence.** Only against mobs with **100 HP or more** (Warden, Ender Dragon, Wither, modded bosses). After stage IV the wheel spins without stopping for 200 s (blocked hits of that boss speed it up); then you are immune to it and kill it in one hit, even with a bare fist. Both switches are configurable. Commands never grant stage V.
+- **Shared protection.** Related sources share all four stages. Groups include lava and fire, drowning and suffocation, falling blocks, falls and elytra impacts, prickly plants, retaliatory thorns, arrows and supported crossbow bolts, and explosions including beds and respawn anchors in the wrong dimension. Stage IV covers every source in its group at the default settings.
+- **Wither roses.** The rose trains protection against the Wither status effect. The Wither boss and its skulls have their own progress and gain no speed bonus from mastering the rose effect.
+- **Stage V - Adaptation to Existence.** Available against mobs with **100 HP or more** (Warden, Ender Dragon, Wither, modded bosses). After stage IV the wheel spins continuously for 200 s by default. Stage V grants full protection and lets a fully charged melee strike with the Sword of Extermination finish that boss in one hit. Both options are configurable.
 - **Pause rules.** Taking the wheel off, the global switch or a disabled entry pauses progress and protection. Death keeps the earned stages and resets the running stage.
 
 | Category | I | II | III | IV |
@@ -98,7 +99,9 @@ The wheel, the sword, and **Adapt Boost 1.8.3** ship in one JAR in the 4.52.0-pr
 
 - Craft: quartz block, string, end rod, netherite ingot (pattern ` Q ` / `SQS` / `ENE`). 10 damage, **×2 to undead, ×4 to mobs you choose** (each can have its own multiplier in Configured). Worn on the forearm in first person.
 - **Parry:** hold right-click to deflect melee strikes and incoming projectiles of an attacker you have adapted to from stage I (the wheel must be worn). Since 4.51.2, arrows collide with the raised blade, pause briefly at contact and return to their shooter with synchronized client movement.
-- **World Slash** (Shift + right-click switches the mode): unlocked by stage V of any boss. A 64-block-long, 20-block-wide horizontal plane at eye height through walls deals exactly **300 HP (150 hearts)** to every target through armour, resistance and absorption, leaves blocks intact by default (enable worldSlashBreaksBlocksOptIn to cut blocks), costs 3 durability, 45 s cooldown. It pierces Jujutsu Craft's Infinity.
+- **Melee familiarity.** While wearing the wheel, the sword's damage against a mob scales with your progress against its species. The multipliers from stage 0 through IV are ×0.85, ×1.00, ×1.10, ×1.25, and ×1.40.
+- **Warden Echo.** Defeat the Warden with the sword after stage V, select Echo in **J → Sword**, then press **R** to arm it. It sends 50% and 25% of the next charged strike's damage to up to two nearby enemies.
+- **World Slash.** Stage V against any boss unlocks it. Use Shift + right-click to switch modes. Hold right-click to preview the horizontal 64 × 20 block plane, aim up or down to change its height, then release to fire. The slash deals up to **300 HP (150 hearts)** to eligible enemies through armour, resistance, absorption and walls. It pierces Jujutsu Craft's Infinity, costs 3 durability, and has a 45 s cooldown. Block cutting is off by default.
 
 ### Low FPS → Adapt Boost
 
@@ -158,18 +161,18 @@ Tag names: `fire`, `physical`, `magic`, `effect`, `hunger`, `cold`, `darkness`, 
 
    | File | What it is |
    | --- | --- |
-   | `adaptation-wheel-1.20.1-4.51.2-trained-online.jar` | **Main download.** 506 prepared knowledge hints and an optional external API advisor, disabled until configured. |
-   | `adaptation-wheel-1.20.1-4.51.2-trained.jar` | The same prepared knowledge, without the external advisor. |
-   | `adaptation-wheel-1.20.1-4.51.2-untrained-online.jar` | Built-in rules and learning without the extra prepared base; optional external advisor. |
-   | `adaptation-wheel-1.20.1-4.51.2-untrained.jar` | Built-in rules and learning without the extra prepared base or external advisor. |
+   | `adaptation-wheel-1.20.1-4.52.4-trained-online.jar` | **Main download.** 506 prepared knowledge hints and an optional external API advisor, disabled until configured. |
+   | `adaptation-wheel-1.20.1-4.52.4-trained.jar` | The same prepared knowledge, without the external advisor. |
+   | `adaptation-wheel-1.20.1-4.52.4-untrained-online.jar` | Built-in rules and learning without the extra prepared base; optional external advisor. |
+   | `adaptation-wheel-1.20.1-4.52.4-untrained.jar` | Built-in rules and learning without the extra prepared base or external advisor. |
 
 2. Put it into `mods`. Remove any older wheel jar: every variant shares the mod ID `adaptationwheel`.
 3. Do **not** install a second copy of Adapt Boost; it is inside. Configured is optional. Distant Horizons is not needed; it can be installed separately and runs on its own (once Adapt Boost is active, its optional lightmap optimisation for Distant Horizons applies too).
-4. **Servers:** the same jar on the server and on every client; versions must match (network protocol 26 in 4.51.2).
+4. **Servers:** the same jar on the server and on every client; versions must match.
 5. **OptiFine:** works with 1.20.1 HD U I6_pre6.
 6. **Updating from 4.48.x:** saved «Landscape memory» progress is dropped when you join a world. Terrain that Distant Horizons already recorded (`DistantHorizons.sqlite` files) stays on disk; delete it by hand if you do not need it.
 
-SHA-256 checksums of every release file are in the accompanying `SHA256SUMS.txt`. Validation details are in `VALIDATION-4.51.2.md`.
+SHA-256 checksums of every release file are in the accompanying `SHA256SUMS.txt`. Validation details are in `VALIDATION-4.52.4.md`.
 
 ## Configuration
 
@@ -196,7 +199,7 @@ Requires JDK 17; the Gradle wrapper is included (ForgeGradle 6, Forge 1.20.1-47.
 .\gradlew.bat build -PneuralOnline=true            # online variant
 ```
 
-The embedded `embedded/adapt-boost-1.20.1-forge-1.7.0.jar` is copied into the jar as is (its sources are in `embedded-src/`). `release-4.51.2.ps1` builds all four variants with clean builds, checks that the embedded jar stayed byte-identical and writes jars, a sources zip and `SHA256SUMS` into `dist/`.
+The build embeds `embedded/adapt-boost-1.20.1-forge-1.8.5.jar` byte for byte. Its sources are in `embedded-src/`. Combine the two Gradle properties above to select one of the four variants. Forge shows the same version for all four JARs. The file suffix identifies which variant is installed.
 
 GameTests run separately and without the embedded jars:
 
@@ -211,7 +214,7 @@ The author builds offline with a local JDK in `.tools/` and a Gradle cache in `.
 ## Tests and QA
 
 - **Unit tests** of the pure core (`src/test`, task `coreTest`, part of `check`): state machine, analyzer rules, layouts over every GUI size, skin rig, summary raster, void text and more.
-- **192 Forge GameTests** (`src/gametest`): real server players, hits, effects, commands, advancements, utility adaptations, World Slash damage, network packets.
+- **253 Forge GameTests** (`src/gametest`) cover server players, damage, effects, commands, advancements, utility adaptations, sword abilities, World Slash and network packets.
 - **Real-client probe runs** (`compat-tests/`, a Forge test mod that scripts the client, takes screenshots and checks the synced state) with and without OptiFine and in multi-mod packs. The other mods' jars are local inputs and are not part of the repository.
 - Every release has a `VALIDATION-<version>.md` with what was run and what was not.
 

@@ -30,6 +30,7 @@ public final class DeathAdaptationGameTests {
         wear(player);
         var sources = player.damageSources();
         player.hurt(sources.fellOutOfWorld(), 4);
+        AdaptationEvents.onTick(new net.minecraftforge.event.TickEvent.PlayerTickEvent(net.minecraftforge.event.TickEvent.Phase.END, player));
         var state = AdaptationEvents.state(player);
         test.assertTrue(state.pending().containsKey(MetaMechanic.VOID_FALL.key), "Real void damage should start the timer");
         for (int stage = 1; stage <= 4; stage++) {

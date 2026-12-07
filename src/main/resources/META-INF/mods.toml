@@ -21,7 +21,7 @@ Install this single JAR; no separate optimization JAR is required.
 [[dependencies.adaptationwheel]]
 modId="pashaboost"
 mandatory=true
-versionRange="[1.8.3,1.9.0)"
+versionRange="[1.8.5,1.9.0)"
 ordering="AFTER"
 side="CLIENT"
 

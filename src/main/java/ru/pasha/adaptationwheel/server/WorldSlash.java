@@ -1,5 +1,6 @@
 package ru.pasha.adaptationwheel.server;
 
+import com.google.common.collect.MapMaker;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -14,50 +15,61 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
 import net.minecraft.world.entity.boss.EnderDragonPart;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import ru.pasha.adaptationwheel.AdaptationConfig;
 import ru.pasha.adaptationwheel.core.SlashPlane;
 import ru.pasha.adaptationwheel.item.ExterminationSwordItem;
 
 /**
- * Instant server-side cut along a horizontal plane: it passes through walls and hits every
- * creature the plane crosses. The visible tear travels outward over a few ticks; blocks are cut
+ * Instant server-side cut along a horizontal plane: it passes through walls and hits eligible
+ * creatures the plane crosses. The visible tear travels outward over a few ticks; blocks are cut
  * only when the server option allows it. Infinity bypass exists only inside this attack's damage callback.
  */
 public final class WorldSlash {
     public static final String MODE="AdaptationWorldSlash";
     public static final double LENGTH=64,SPAN=10,THICKNESS=3;
+    private static final double FOCUS_DISTANCE=8;
     public static final int COOLDOWN=45*20;
     /** 150 hearts. */
     public static final float DAMAGE=300;
     private static final int TRAVEL_TICKS=6,MAX_CUT_BLOCKS=4096;
     public static final ResourceKey<DamageType> TYPE=ResourceKey.create(Registries.DAMAGE_TYPE,new ResourceLocation("adaptationwheel","world_slash"));
     private static final ThreadLocal<UUID> ATTACKER=new ThreadLocal<>();
+    private record Aim(ItemStack sword,ResourceKey<Level> dimension,int slot,String unlockSource){}
+    private static final Map<ServerPlayer,Aim> AIMING=new MapMaker().weakKeys().makeMap();
     private record Travel(ServerLevel level,ServerPlayer caster,SlashPlane plane,boolean cutBlocks,int[] cut,int[] tick){}
     private static final List<Travel> TRAVELLING=new ArrayList<>();
     private static final ParticleOptions TEAR=new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(0.02F,0.0F,0.03F),3.0F);
     private WorldSlash() {}
 
     public static boolean unlocked(ServerPlayer player) {
+        return unlockSource(player)!=null;
+    }
+
+    private static String unlockSource(ServerPlayer player) {
+        if(!AdaptationEvents.active(player))return null;
         var state=AdaptationEvents.state(player);
-        return AdaptationEvents.active(player)&&state.snapshots().stream()
-            .anyMatch(entry->entry.boss()&&entry.key().startsWith("mob:")&&state.existenceAdapted(entry.key()));
+        return state.snapshots().stream().filter(entry->entry.boss()&&entry.key().startsWith("mob:"))
+                .map(entry->entry.key()).filter(state::existenceAdapted).findFirst().orElse(null);
     }
     public static boolean selected(ItemStack stack) {
         return stack.hasTag()&&stack.getTag().getBoolean(MODE);
@@ -68,6 +80,7 @@ public final class WorldSlash {
             return;
         }
         boolean selected=!selected(stack);
+        if(!selected&&AIMING.containsKey(player))player.stopUsingItem();
         stack.getOrCreateTag().putBoolean(MODE,selected);
         player.displayClientMessage(Component.translatable(selected?"message.adaptationwheel.world_slash_on":"message.adaptationwheel.world_slash_off"),true);
     }
@@ -77,24 +90,74 @@ public final class WorldSlash {
     public static boolean isAttack(DamageSource source) {
         return source.is(TYPE)&&source.getEntity() instanceof ServerPlayer player&&player.getUUID().equals(ATTACKER.get());
     }
-    /** Final HP damage, after armor, magic protection and absorption calculations. */
-    @SubscribeEvent(priority=EventPriority.LOWEST)
-    public static void fixedHealthDamage(LivingDamageEvent event) {
-        if(!event.getEntity().level().isClientSide&&isAttack(event.getSource()))event.setAmount(DAMAGE);
+    public static SlashPlane plane(ServerPlayer player) {
+        return plane(player.getEyePosition(),player.getYRot(),player.getXRot());
     }
-    public static SlashPlane plane(ServerPlayer player){
-        var eye=player.getEyePosition();
-        double yaw=Math.toRadians(player.getYRot());
-        return SlashPlane.of(eye.x,eye.y,eye.z,-Math.sin(yaw),0,Math.cos(yaw),0,LENGTH,SPAN,THICKNESS);
+
+    /** Pitch sets the height at a fixed distance along the sightline. Yaw alone sets the plane's heading. */
+    public static SlashPlane plane(Vec3 eye,float yaw,float pitch) {
+        double heading=Math.toRadians(yaw);
+        double height=eye.y-FOCUS_DISTANCE*Math.sin(Math.toRadians(pitch));
+        return SlashPlane.of(eye.x,height,eye.z,-Math.sin(heading),0,Math.cos(heading),0,LENGTH,SPAN,THICKNESS);
     }
+
+    public static void beginAim(ServerPlayer player,ItemStack stack) {
+        if(player.isUsingItem() || !holdingSword(player,stack) || !selected(stack)
+                || player.getCooldowns().isOnCooldown(stack.getItem()))return;
+        String source=unlockSource(player);
+        if(source==null) {
+            player.displayClientMessage(Component.translatable("message.adaptationwheel.world_slash_locked"),true);
+            return;
+        }
+        player.startUsingItem(InteractionHand.MAIN_HAND);
+        if(player.isUsingItem()&&player.getUseItem()==stack)
+            AIMING.put(player,new Aim(stack,player.level().dimension(),player.getInventory().selected,source));
+    }
+
+    public static void releaseAim(ServerPlayer player,ItemStack stack) {
+        Aim aim=AIMING.remove(player);
+        if(aim!=null&&aim.sword()==stack&&validAim(player,aim))performCast(player,stack,InteractionHand.MAIN_HAND);
+    }
+
+    public static void stopAim(ServerPlayer player) {
+        AIMING.remove(player);
+    }
+
+    @SubscribeEvent public static void aimTick(TickEvent.PlayerTickEvent event) {
+        if(event.phase!=TickEvent.Phase.END || !(event.player instanceof ServerPlayer player))return;
+        Aim aim=AIMING.get(player);
+        if(aim!=null&&!validAim(player,aim)) {
+            stopAim(player);
+            if(player.isUsingItem()&&player.getUsedItemHand()==InteractionHand.MAIN_HAND)player.stopUsingItem();
+        }
+    }
+
+    private static boolean validAim(ServerPlayer player,Aim aim) {
+        ItemStack stack=aim.sword();
+        return player.isUsingItem()&&player.getUsedItemHand()==InteractionHand.MAIN_HAND&&player.getUseItem()==stack
+                &&holdingSword(player,stack)&&player.level().dimension().equals(aim.dimension())
+                &&player.getInventory().selected==aim.slot()&&selected(stack)
+                &&!player.getCooldowns().isOnCooldown(stack.getItem())&&AdaptationEvents.active(player)
+                &&(AdaptationEvents.state(player).existenceAdapted(aim.unlockSource())||unlocked(player));
+    }
+
+    private static boolean holdingSword(ServerPlayer player,ItemStack stack) {
+        return player.isAlive()&&!player.isSpectator()&&player.getMainHandItem()==stack
+                &&stack.getItem() instanceof ExterminationSwordItem;
+    }
+
+    /** Direct server entry point for callers that already supply a held sword. Item input goes through releaseAim. */
     public static void cast(ServerPlayer player,ItemStack stack,InteractionHand hand) {
-        if(hand!=InteractionHand.MAIN_HAND||!player.getMainHandItem().equals(stack)
-                ||!(stack.getItem() instanceof ExterminationSwordItem))return;
+        if(hand!=InteractionHand.MAIN_HAND||!holdingSword(player,stack))return;
         if(!unlocked(player)) {
             player.displayClientMessage(Component.translatable("message.adaptationwheel.world_slash_locked"),true);
             return;
         }
         if(player.getCooldowns().isOnCooldown(stack.getItem()))return;
+        performCast(player,stack,hand);
+    }
+
+    private static void performCast(ServerPlayer player,ItemStack stack,InteractionHand hand) {
         player.getCooldowns().addCooldown(stack.getItem(),COOLDOWN);
         var level=player.serverLevel();SlashPlane plane=plane(player);
         int hit=cut(player,level,plane);
@@ -122,12 +185,14 @@ public final class WorldSlash {
         try {
             for(LivingEntity target:targets) {
                 if(target==player||!target.isAlive())continue;
-                // Keep vanilla PvP/team checks and spare the caster's own pets. Never force health or remove the opponent's Infinity.
-                if(target instanceof net.minecraft.world.entity.player.Player other&&!player.canHarmPlayer(other))continue;
-                if(target instanceof OwnableEntity pet&&player.getUUID().equals(pet.getOwnerUUID()))continue;
+                if(target instanceof Player other&&!player.canHarmPlayer(other))continue;
+                if(player.isAlliedTo(target)||target.isAlliedTo(player))continue;
+                if(target instanceof OwnableEntity pet&&pet.getOwnerUUID()!=null
+                        ||target instanceof TamableAnimal animal&&animal.isTame()
+                        ||target instanceof AbstractHorse horse&&horse.isTamed())continue;
                 var source=new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(TYPE),player);
-                // Absorption otherwise returns before Forge's final health-damage callback.
-                // Temporarily exclude its buffer from this cut and retain any newly granted hearts.
+                // Damage type tags bypass armor and resistance. Exclude absorption here so
+                // the damage left after the Wheel's mitigation goes straight to health.
                 float absorption=target.getAbsorptionAmount();
                 target.setAbsorptionAmount(0);
                 try {
@@ -188,6 +253,7 @@ public final class WorldSlash {
 
     @SubscribeEvent public static void stopped(ServerStoppedEvent event){
         TRAVELLING.removeIf(travel->travel.level.getServer()==event.getServer());
+        AIMING.keySet().removeIf(player->player.serverLevel().getServer()==event.getServer());
     }
 
     private static boolean cuttable(ServerLevel level,BlockPos pos,BlockState state,ServerPlayer caster){

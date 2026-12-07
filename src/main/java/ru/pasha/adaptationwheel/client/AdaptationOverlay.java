@@ -104,7 +104,7 @@ public final class AdaptationOverlay {
                 int total=Math.max(e.totalStages(),row.done());
                 int pipsWidth=pips(g,x+w-8-(total*7-2),rowY+1,total,Math.min(row.done(),total),0,GOOD);
                 g.drawString(font,fit(font,name(e),w-34-pipsWidth),x+18,rowY,TEXT,false);
-                String[] text=doneText(e,row.done(),isFps);
+                String[] text=doneText(e,row.done());
                 parts(g,font,List.of(part(text[0],GOOD),part(text[1],TEXT)),x+18,rowY+10,w-26);
                 continue;
             }
@@ -152,26 +152,28 @@ public final class AdaptationOverlay {
         }
     }
     /** «✓ Этап 4/4 пройден» and « · защита 100%» of a stage just reached. */
-    private static String[] doneText(WheelEntry e,int stage,boolean isFps) {
+    private static String[] doneText(WheelEntry e,int stage) {
         String[] text=ROW_TEXT.get("done:"+e.key());
         if(text!=null) return text;
         if(stage>=5) text=new String[]{Component.translatable("gui.adaptationwheel.hud.done_existence").getString(),""};
         else {
-            boolean protects=!isFps && MetaMechanic.fromKey(e.key())==null && e.protections().fourth()>0;
             text=new String[]{Component.translatable("gui.adaptationwheel.hud.done",stage,e.totalStages()).getString(),
-                protects?Component.translatable("gui.adaptationwheel.hud.done_protection",e.protections().percent(stage)).getString():""};
+                showsProtection(e)?Component.translatable("gui.adaptationwheel.hud.done_protection",e.protections().percent(stage)).getString():""};
         }
         ROW_TEXT.put("done:"+e.key(),text);
         return text;
     }
-    /** Stage line, real time left and speed of a row, built at most once per client tick. */
+    static boolean showsProtection(WheelEntry entry) {
+        return entry.protections().fourth()>0 && !FpsAdaptation.KEY.equals(entry.key());
+    }
+    /** Stage line, work left and speed of a row, built at most once per client tick. */
     private static String[] rowText(WheelEntry e,boolean isFps,boolean qualifying,float left) {
         String[] text=ROW_TEXT.get(e.key());
         if(text!=null) return text;
         Component stage=qualifying?Component.translatable("adaptationwheel.fps.qualifying")
             : isFps?Component.translatable("adaptationwheel.fps.phase",e.stage()+1)
             : e.stage()==4?Component.translatable("gui.adaptationwheel.existence")
-            : MetaMechanic.fromKey(e.key())!=null?Component.translatable("meta.adaptationwheel.progress",e.stage()+1)
+            : !showsProtection(e) && MetaMechanic.fromKey(e.key())!=null?Component.translatable("meta.adaptationwheel.progress",e.stage()+1)
             // The protection this stage leads to; the current one was 0% for every first stage.
             : Component.translatable("gui.adaptationwheel.hud.target",e.stage()+1,e.protections().percent(Math.min(4,e.stage()+1)));
         String time=!e.progressing()?Component.translatable("gui.adaptationwheel.paused").getString()
