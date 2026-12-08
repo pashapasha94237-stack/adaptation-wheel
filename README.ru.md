@@ -6,7 +6,11 @@
 
 **Среда:** клиент и сервер · **Minecraft Java 1.20.1** · **Forge 47.4.0+** · **Java 17**. Для сетевой игры установи одинаковую версию мода на сервер и всем игрокам.
 
-[Проект на CurseForge](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [Один поворот при завершении этапа (4K, 60 FPS)](https://youtu.be/9BFkcky1-t4) · [Вращение колеса во время «Адаптации к существованию» (4K, 60 FPS)](https://youtu.be/4GS9t3USQzI) · [Годжо — «Безграничная пустота» (4K, 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Сукуна — «Зловещее святилище» (4K, 60 FPS)](https://youtu.be/LTwNyA2Tq_Q)
+[Проект на CurseForge](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [Один поворот при завершении этапа (4K, 60 FPS)](#один-поворот-колеса) · [Вращение колеса во время «Адаптации к существованию» (4K, 60 FPS)](https://youtu.be/4GS9t3USQzI) · [Годжо — «Безграничная пустота» (4K, 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Сукуна — «Зловещее святилище» (4K, 60 FPS)](https://youtu.be/LTwNyA2Tq_Q)
+
+## Один поворот колеса
+
+https://github.com/user-attachments/assets/a8a0cc26-d5be-489f-8882-7dcad43a8fde
 
 
 [English README](README.md) · [История версий](CHANGELOG.md) · [Релизы](https://github.com/pashapasha94237-stack/adaptation-wheel/releases) · [Сообщить об ошибке](https://github.com/pashapasha94237-stack/adaptation-wheel/issues)
