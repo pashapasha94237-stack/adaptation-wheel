@@ -6,7 +6,7 @@
 
 **Среда:** клиент и сервер · **Minecraft Java 1.20.1** · **Forge 47.4.0+** · **Java 17**. Для сетевой игры установи одинаковую версию мода на сервер и всем игрокам.
 
-[Проект на CurseForge](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [Вращение колеса во время «Адаптации к существованию» (4K, 60 FPS)](https://youtu.be/Bv9UM1Yx0hg) · [Годжо — «Безграничная пустота» (4K, 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Сукуна — «Зловещее святилище» (4K, 60 FPS)](https://youtu.be/LTwNyA2Tq_Q)
+[Проект на CurseForge](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [Один поворот при завершении этапа (4K, 60 FPS)](https://youtu.be/9BFkcky1-t4) · [Вращение колеса во время «Адаптации к существованию» (4K, 60 FPS)](https://youtu.be/4GS9t3USQzI) · [Годжо — «Безграничная пустота» (4K, 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Сукуна — «Зловещее святилище» (4K, 60 FPS)](https://youtu.be/LTwNyA2Tq_Q)
 
 
 [English README](README.md) · [История версий](CHANGELOG.md) · [Релизы](https://github.com/pashapasha94237-stack/adaptation-wheel/releases) · [Сообщить об ошибке](https://github.com/pashapasha94237-stack/adaptation-wheel/issues)
@@ -86,6 +86,8 @@ Adapt Boost. Меч истребления — оружие к колесу: у�
 
 Ближний урон меча по мобам с надетым колесом растёт по мере адаптации к виду моба. Множители от этапа 0 до IV идут в таком порядке: ×0,85, ×1,00, ×1,10, ×1,25 и ×1,40.
 «Эхо Вардена» открывается после V этапа и победы над Варденом мечом. Выбери его в **J → Меч** и нажми **R**, чтобы подготовить следующий заряженный удар. Эхо передаёт 50% и 25% урона двум ближайшим противникам. Клавиша меняется в настройках управления.
+
+[Парирование стрел (4K, 60 FPS)](https://youtu.be/vLXHUhtVYeE) · [Мировой разрез (4K, 60 FPS)](https://youtu.be/q-kOFotPIr4)
 
 ### Этапы адаптации
 
@@ -426,6 +428,6 @@ Configured — PASS, 50 проверок. Результаты 4.33.0 (`VALIDATI
 
 | | | |
 | --- | --- | --- |
-| ![Golden Wheel](docs/screenshots/wheel-looks/classic.png)<br>Golden Wheel | ![Clockwork Gear](docs/screenshots/wheel-looks/clockwork.png)<br>Clockwork Gear | ![Ice Crown](docs/screenshots/wheel-looks/ice_crown.png)<br>Ice Crown |
+| ![Обновлённое золотое колесо в Minecraft 1.20.1](docs/screenshots/wheel-looks/classic.png)<br>Золотое колесо (4.52.4) | ![Clockwork Gear](docs/screenshots/wheel-looks/clockwork.png)<br>Clockwork Gear | ![Ice Crown](docs/screenshots/wheel-looks/ice_crown.png)<br>Ice Crown |
 | ![Armillary Sphere](docs/screenshots/wheel-looks/armillary.png)<br>Armillary Sphere | ![Event Horizon](docs/screenshots/wheel-looks/event_horizon.png)<br>Event Horizon | ![Ouroboros](docs/screenshots/wheel-looks/ouroboros.png)<br>Ouroboros |
 | ![Storm Ring](docs/screenshots/wheel-looks/storm_ring.png)<br>Storm Ring | ![Malevolent Shrine](docs/screenshots/wheel-looks/malevolent_shrine.png)<br>Malevolent Shrine | ![Infinite Void](docs/screenshots/wheel-looks/infinite_void.png)<br>Infinite Void |

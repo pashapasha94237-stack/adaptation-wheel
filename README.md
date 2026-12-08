@@ -8,7 +8,7 @@
 
 **Environment:** Client and server · **Minecraft Java 1.20.1** · **Forge 47.4.0+** · **Java 17**. For multiplayer, install the same mod version on the server and every client.
 
-[CurseForge project](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [Adaptation to Existence — Wheel Rotation (4K 60 FPS)](https://youtu.be/Bv9UM1Yx0hg) · [Gojo — Infinite Void (4K 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Sukuna — Malevolent Shrine (4K 60 FPS)](https://youtu.be/LTwNyA2Tq_Q) · [Nine wheel looks](#wheel-looks-from-curseforge)
+[CurseForge project](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [One Adaptation Turn (4K 60 FPS)](https://youtu.be/9BFkcky1-t4) · [Adaptation to Existence - Wheel Rotation (4K 60 FPS)](https://youtu.be/4GS9t3USQzI) · [Gojo — Infinite Void (4K 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Sukuna — Malevolent Shrine (4K 60 FPS)](https://youtu.be/LTwNyA2Tq_Q) · [Nine wheel looks](#wheel-looks-from-curseforge)
 
 
 **A head-slot artifact for Minecraft 1.20.1 (Forge) that learns to protect you from whatever hurts you.**
@@ -102,6 +102,8 @@ The wheel, the sword, and **Adapt Boost 1.8.5** ship in one JAR in 4.52.4. Dista
 - **Melee familiarity.** While wearing the wheel, the sword's damage against a mob scales with your progress against its species. The multipliers from stage 0 through IV are ×0.85, ×1.00, ×1.10, ×1.25, and ×1.40.
 - **Warden Echo.** Defeat the Warden with the sword after stage V, select Echo in **J → Sword**, then press **R** to arm it. It sends 50% and 25% of the next charged strike's damage to up to two nearby enemies.
 - **World Slash.** Stage V against any boss unlocks it. Use Shift + right-click to switch modes. Hold right-click to preview the horizontal 64 × 20 block plane, aim up or down to change its height, then release to fire. The slash deals up to **300 HP (150 hearts)** to eligible enemies through armour, resistance, absorption and walls. It pierces Jujutsu Craft's Infinity, costs 3 durability, and has a 45 s cooldown. Block cutting is off by default.
+
+[Projectile Parry (4K 60 FPS)](https://youtu.be/vLXHUhtVYeE) · [World Slash (4K 60 FPS)](https://youtu.be/q-kOFotPIr4)
 
 ### Low FPS → Adapt Boost
 
@@ -265,6 +267,6 @@ Bugs and ideas: [GitHub issues](https://github.com/pashapasha94237-stack/adaptat
 
 | | | |
 | --- | --- | --- |
-| ![Golden Wheel](docs/screenshots/wheel-looks/classic.png)<br>Golden Wheel | ![Clockwork Gear](docs/screenshots/wheel-looks/clockwork.png)<br>Clockwork Gear | ![Ice Crown](docs/screenshots/wheel-looks/ice_crown.png)<br>Ice Crown |
+| ![Remodeled Golden Wheel in Minecraft 1.20.1](docs/screenshots/wheel-looks/classic.png)<br>Golden Wheel (4.52.4) | ![Clockwork Gear](docs/screenshots/wheel-looks/clockwork.png)<br>Clockwork Gear | ![Ice Crown](docs/screenshots/wheel-looks/ice_crown.png)<br>Ice Crown |
 | ![Armillary Sphere](docs/screenshots/wheel-looks/armillary.png)<br>Armillary Sphere | ![Event Horizon](docs/screenshots/wheel-looks/event_horizon.png)<br>Event Horizon | ![Ouroboros](docs/screenshots/wheel-looks/ouroboros.png)<br>Ouroboros |
 | ![Storm Ring](docs/screenshots/wheel-looks/storm_ring.png)<br>Storm Ring | ![Malevolent Shrine](docs/screenshots/wheel-looks/malevolent_shrine.png)<br>Malevolent Shrine | ![Infinite Void](docs/screenshots/wheel-looks/infinite_void.png)<br>Infinite Void |
