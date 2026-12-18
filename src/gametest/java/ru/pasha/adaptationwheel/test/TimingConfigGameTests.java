@@ -124,7 +124,7 @@ public final class TimingConfigGameTests {
     public static void customTimingsSurviveBothNetworkPackets(GameTestHelper h) throws Exception {
         var times=StageDurations.seconds(5,7,9,11,13);
         var entry=new WheelEntry("mob:minecraft:zombie","entity.minecraft.zombie",true,false,1,13.5,2,true,true,AdaptationProfile.PHYSICAL,times,50,new StageProtections(30,55,75,80),false,false);
-        checkRoundTrip(h,"StatePacket",new Object[]{42,true,true,true,List.of(entry),8L,100L});
+        checkRoundTrip(h,"StatePacket",new Object[]{42,true,true,true,List.of(entry),8L,100L,1L,true,List.of(),0,true});
         var catalog=new ru.pasha.adaptationwheel.net.CatalogueEntry(entry.key(),entry.translationKey(),"Zombie",entry.profile(),times);
         checkRoundTrip(h,"CataloguePacket",new Object[]{8L,0,1,List.of(catalog)});
         checkRoundTrip(h,"SwordSettingsPacket",new Object[]{new SwordSettings.Values(5.5,1.5,3.25,List.of("minecraft:creeper","examplemod:cursed_spirit"),Map.of("minecraft:creeper",6.25,"examplemod:cursed_spirit",0.0))});

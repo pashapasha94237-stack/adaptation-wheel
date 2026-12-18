@@ -3,7 +3,7 @@ package ru.pasha.adaptationwheel.core;
 /** Client-side adaptation measured in eligible wall-clock seconds, independently of ticks and hits. */
 public final class FpsAdaptationState {
     public static final int STAGES = 4;
-    public static final StageDurations DURATIONS = StageDurations.seconds(10, 25, 40, 55, 140);
+    public static final StageDurations DURATIONS = StageDurations.seconds(5, 10, 15, 25, 140);
     public static final double REQUIRED_LOW_FPS_SECONDS = 5.0;
     public static final double MAX_SAMPLE_SECONDS = 2.0;
     private static final double EPSILON = 1.0e-9;

@@ -1,8 +1,20 @@
 package ru.pasha.adaptationwheel.client;
 
+import com.google.gson.JsonParser;
+import ru.pasha.adaptationwheel.analysis.LocalModelInstaller.Phase;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+
 /** The learning screen's layout (variant C tiles) at every GUI size Minecraft allows, and at the two Pasha plays at. */
 public final class LearningLayoutTest {
     public static void run() {
+        modelTexts();
+        check(LearningLayout.plural(21, "en_us") == LearningLayout.Plural.MANY && LearningLayout.plural(1, "en_us") == LearningLayout.Plural.ONE && LearningLayout.plural(21, "fr_fr") == LearningLayout.Plural.MANY, "English fallback strings use English number forms");
         LearningLayout ultrawide = new LearningLayout(1146, 472), launcher = new LearningLayout(462, 265), qa = new LearningLayout(480, 320);
         check(!ultrawide.compact && ultrawide.right - ultrawide.left == 660 && ultrawide.cardW == 208, "A maximised ultrawide window gets three tiles side by side");
         check(ultrawide.studyW == 312 && ultrawide.tileW == 153 && ultrawide.numberX(1) + ultrawide.tileW == ultrawide.textX + ultrawide.textW,
@@ -16,11 +28,11 @@ public final class LearningLayoutTest {
                 && LearningLayout.group(0).equals("0") && LearningLayout.group(1_000_000).equals("1 000 000"), "Thousands are split by a space");
         check(LearningLayout.genitiveOne(1) && LearningLayout.genitiveOne(21) && !LearningLayout.genitiveOne(8) && !LearningLayout.genitiveOne(11)
                 && !LearningLayout.genitiveOne(32), "«до 1 определения», «до 8 определений»");
-        check(LearningLayout.plural(1) == LearningLayout.Plural.ONE && LearningLayout.plural(21) == LearningLayout.Plural.ONE
-                && LearningLayout.plural(11) == LearningLayout.Plural.MANY && LearningLayout.plural(2) == LearningLayout.Plural.FEW
-                && LearningLayout.plural(34) == LearningLayout.Plural.FEW && LearningLayout.plural(12) == LearningLayout.Plural.MANY
-                && LearningLayout.plural(0) == LearningLayout.Plural.MANY && LearningLayout.plural(312) == LearningLayout.Plural.MANY
-                && LearningLayout.plural(114) == LearningLayout.Plural.MANY && LearningLayout.plural(102) == LearningLayout.Plural.FEW,
+        check(LearningLayout.plural(1, "ru_ru") == LearningLayout.Plural.ONE && LearningLayout.plural(21, "ru_ru") == LearningLayout.Plural.ONE
+                && LearningLayout.plural(11, "ru_ru") == LearningLayout.Plural.MANY && LearningLayout.plural(2, "ru_ru") == LearningLayout.Plural.FEW
+                && LearningLayout.plural(34, "ru_ru") == LearningLayout.Plural.FEW && LearningLayout.plural(12, "ru_ru") == LearningLayout.Plural.MANY
+                && LearningLayout.plural(0, "ru_ru") == LearningLayout.Plural.MANY && LearningLayout.plural(312, "ru_ru") == LearningLayout.Plural.MANY
+                && LearningLayout.plural(114, "ru_ru") == LearningLayout.Plural.MANY && LearningLayout.plural(102, "ru_ru") == LearningLayout.Plural.FEW,
                 "1 наблюдение, 2 наблюдения, 11/312 наблюдений, 102 наблюдения");
         check(LearningLayout.study(true, 3, 10) == LearningLayout.Study.RUNNING && LearningLayout.study(false, 10, 10) == LearningLayout.Study.COMPLETE
                 && LearningLayout.study(false, 3, 10) == LearningLayout.Study.STOPPED && LearningLayout.study(false, 0, 0) == LearningLayout.Study.STOPPED,
@@ -53,6 +65,30 @@ public final class LearningLayoutTest {
                 + ultrawide.cardW + " px tiles, 462×265 a " + launcher.detailW + " px tile next to the list and " + launcher.smallTileW + " px number tiles.");
     }
 
+    private static void modelTexts() {
+        String manual = "learning.adaptationwheel.experiment.manual.";
+        String options = "gui.adaptationwheel.options.local_model.";
+        for (String lang : List.of("ru_ru", "en_us")) {
+            try (var stream = LearningLayoutTest.class.getResourceAsStream("/assets/adaptationwheel/lang/" + lang + ".json")) {
+                check(stream != null, "Missing language " + lang);
+                var texts = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+                for (String key : List.of("title", "guide", "consent", "decline", "accept", "check", "read_only", "recheck",
+                        "local", "risk", "fallback", "steps", "runtime", "model", "existing", "folder", "engine", "weights",
+                        "copy", "copied", "checking", "scroll")) {
+                    check(texts.has(manual + key) && !texts.get(manual + key).getAsString().isBlank(), lang + ": " + key);
+                }
+                for (var phase : Phase.values()) {
+                    String key = options + "phase." + phase.name().toLowerCase(Locale.ROOT);
+                    check(texts.has(key) && !texts.get(key).getAsString().isBlank(), lang + ": " + key);
+                }
+                check(!texts.has("learning.adaptationwheel.experiment.download.accept") && !texts.has(options + "resume"),
+                        "Obsolete download actions in " + lang);
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        }
+    }
+
     private static void eta(int inspected, int total, int perSecond, String number, LearningLayout.Unit unit) {
         var eta = LearningLayout.remaining(inspected, total, perSecond);
         check(eta != null && eta.unit() == unit && eta.number(",").equals(number),
@@ -64,7 +100,11 @@ public final class LearningLayoutTest {
         check(l.left >= 0 && l.right <= width && l.top >= 0 && l.bottom <= height, "Panel outside the screen" + at);
         check(l.backX >= l.left + 4 && l.backX + LearningLayout.CLOSE < l.titleX, "Back icon" + at);
         check(l.buttonX >= l.left && l.buttonX + l.buttonW <= l.right - 8 && l.buttonY + l.buttonH <= l.bottom - 2, "«Назад» button" + at);
-        check(l.hintsWidth() >= 100 && l.hintsY + 9 <= l.bottom, "Key hints" + at);
+        check(l.hintsWidth(false) >= 100 && l.hintsY + 9 <= l.bottom, "Key hints" + at);
+        check(l.hintsWidth(true) >= 100 && l.hintsX + l.hintsWidth(true) < l.modelFilesX
+                && l.modelFilesX + l.modelFilesW < l.buttonX, "Model files button between the hints and Back" + at);
+        check(l.compact ? l.experimentEndY <= l.ruleY : l.experimentX + l.experimentW <= l.hintsX,
+                "Local file status fits the experiment area" + at);
         if (!l.compact) {
             check(l.cardW >= 160, "Tiles too narrow" + at);
             check(l.cardX(LearningLayout.MODES - 1) + l.cardW <= l.textX + l.textW && l.textX + l.textW <= l.right - 12, "Tiles outside the panel" + at);

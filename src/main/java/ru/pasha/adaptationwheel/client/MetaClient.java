@@ -33,8 +33,16 @@ public final class MetaClient {
     public static int stage(MetaMechanic m){return STAGES.getOrDefault(m,0);}
     public static boolean full(MetaMechanic m){return active(m)&&stage(m)>=4;}
     public static double heapRatio(){return heapRatio;}
+    static boolean canReport(MetaMechanic m){
+        var listener=Minecraft.getInstance().getConnection();
+        if(listener==null)return false;
+        boolean local=listener.getConnection().isMemoryConnection();
+        return MetaConfig.allowClientReport(m,local,MetaConfig.CLIENT.isLoaded()&&MetaConfig.SHARE_CLIENT_SIGNALS.get());
+    }
     private static void expose(MetaMechanic m){
-        if(!equipped)return;long now=System.nanoTime();if(now-SENT.getOrDefault(m,Long.MIN_VALUE/2)<5_000_000_000L)return;
+        // Recheck consent at send time, including callbacks from the config watcher.
+        if(!equipped||!canReport(m))return;
+        long now=System.nanoTime();if(now-SENT.getOrDefault(m,Long.MIN_VALUE/2)<5_000_000_000L)return;
         SENT.put(m,now);MetaNetwork.action(m.key);
     }
     public static void report(MetaMechanic m){expose(m);}
@@ -46,7 +54,8 @@ public final class MetaClient {
         if(mc.level==null||mc.player==null||mc.isPaused()){HEAP_WINDOW.clear();return;}
         if(ticks%20==0){var usage=ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();long max=usage.getMax()>0?usage.getMax():Runtime.getRuntime().maxMemory();heapRatio=max>0?(double)usage.getUsed()/max:0;
             double threshold=MetaConfig.CLIENT.isLoaded()?MetaConfig.HEAP_PRESSURE.get():.85;
-            if(HEAP_WINDOW.sample(System.nanoTime(),equipped&&heapRatio>=threshold,10_000_000_000L,3_000_000_000L))expose(MetaMechanic.MEMORY);
+            boolean pressure=equipped&&heapRatio>=threshold&&canReport(MetaMechanic.MEMORY);
+            if(HEAP_WINDOW.sample(System.nanoTime(),pressure,10_000_000_000L,3_000_000_000L))expose(MetaMechanic.MEMORY);
             OutsideClient.second(heapRatio,threshold);
             if(full(MetaMechanic.BORDER)&&mc.screen==null&&mc.player.input.forwardImpulse>0&&Math.abs(mc.level.getWorldBorder().getDistanceToBorder(mc.player))<2){
                 var dir=mc.player.getLookAngle();var b=mc.level.getWorldBorder();double x=mc.player.getX(),z=mc.player.getZ();

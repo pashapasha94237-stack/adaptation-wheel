@@ -20,7 +20,6 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -33,7 +32,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import net.minecraftforge.gametest.*;
 import ru.pasha.adaptationwheel.AdaptationWheel;
@@ -70,7 +68,7 @@ public final class TravelGameTests {
     @GameTest(template="empty",timeoutTicks=60)
     public static void riptideStaysWetForFiveSecondsFromStageTwo(GameTestHelper h) {
         var p=player(h,null);learn(p,MetaMechanic.RIPTIDE,2);
-        wet(p,true);tick(p);wet(p,false);
+        equipTrident(p);wet(p,true);tick(p);wet(p,false);
         check(h,use(p)==InteractionResult.CONSUME,"Stage two did not keep the trident wet right after water");
         check(h,dash(p)>DASH-.01,"A dash while still wet was weaker than in water");
         // The window is game time (the same on both sides). Other tests' clocks read it too, so it is moved and put
@@ -85,22 +83,15 @@ public final class TravelGameTests {
             time.setGameTime(now-20);
             check(h,use(p)==InteractionResult.CONSUME,"The trident dried when the clock was set back");
         }finally{time.setGameTime(now);}
-        // The client builds a new player on a dimension change and so loses its mark; the server must drop it too.
-        wet(p,true);tick(p);wet(p,false);
-        MinecraftForge.EVENT_BUS.post(new PlayerEvent.PlayerChangedDimensionEvent(p,Level.OVERWORLD,Level.NETHER));
-        check(h,use(p)==InteractionResult.FAIL,"The server kept the wet mark through a dimension change");
-        // A respawned player is a new object with the old entity id (and so equal to the old one as a map key).
-        var wetOld=player(h,null);learn(wetOld,MetaMechanic.RIPTIDE,2);wet(wetOld,true);tick(wetOld);
-        var respawned=player(h,null);learn(respawned,MetaMechanic.RIPTIDE,2);respawned.setId(wetOld.getId());
-        check(h,respawned.equals(wetOld),"The test did not give the respawned player the old id");
-        check(h,use(respawned)==InteractionResult.FAIL,"A respawned player inherited the wet trident of the old one");
-        // Its own mark must be keyed by the new object: an old key would be collected, and the mark with it.
-        wet(respawned,true);tick(respawned);wet(respawned,false);
-        check(h,use(respawned)==InteractionResult.CONSUME,"A respawned player's own wet trident did not count");
-        Map<Player,?> marks=ObfuscationReflectionHelper.getPrivateValue(TravelAdaptations.class,null,"WET_SERVER");
-        check(h,marks.keySet().stream().anyMatch(k->k==respawned),"The respawned player's wet mark is still keyed by the old object");
+        // The item keeps its timestamp through saving, loading and a change of holder.
+        var saved=p.getMainHandItem().save(new net.minecraft.nbt.CompoundTag());
+        var next=player(h,null);learn(next,MetaMechanic.RIPTIDE,2);
+        next.setId(p.getId());
+        check(h,use(next)==InteractionResult.FAIL,"Another trident inherited wet time from the player id");
+        next.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.of(saved));
+        check(h,use(next)==InteractionResult.CONSUME,"The saved wet trident lost its remaining time on transfer");
         var first=player(h,null);learn(first,MetaMechanic.RIPTIDE,1);
-        wet(first,true);tick(first);wet(first,false);
+        equipTrident(first);wet(first,true);tick(first);wet(first,false);
         check(h,use(first)==InteractionResult.FAIL,"Stage one already kept the trident wet");
         h.succeed();
     }
@@ -229,13 +220,16 @@ public final class TravelGameTests {
     }
 
     // ---- helpers ----
+    private static ItemStack equipTrident(ServerPlayer p){
+        if(!p.getMainHandItem().is(Items.TRIDENT))p.setItemInHand(InteractionHand.MAIN_HAND,trident());
+        return p.getMainHandItem();
+    }
     private static InteractionResult use(ServerPlayer p){
-        p.setItemInHand(InteractionHand.MAIN_HAND,trident());
-        return p.getMainHandItem().use(p.level(),p,InteractionHand.MAIN_HAND).getResult();
+        return equipTrident(p).use(p.level(),p,InteractionHand.MAIN_HAND).getResult();
     }
     /** Lets a drawn Riptide trident go in mid-air, looking straight ahead; returns the speed it gave. */
     private static double dash(ServerPlayer p){
-        var trident=trident();p.setItemInHand(InteractionHand.MAIN_HAND,trident);
+        var trident=equipTrident(p);
         p.setYRot(0);p.setXRot(0);p.setOnGround(false);p.setDeltaMovement(Vec3.ZERO);
         trident.releaseUsing(p.level(),p,trident.getUseDuration()-10);
         double speed=p.getDeltaMovement().length();p.setDeltaMovement(Vec3.ZERO);return speed;

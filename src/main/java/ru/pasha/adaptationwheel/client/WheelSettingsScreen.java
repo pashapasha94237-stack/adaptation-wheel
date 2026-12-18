@@ -56,9 +56,9 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
     private Flat previous, next, apply, modelButton;
     private EditBox search;
     private Result status;
-    private Snapshot modelInstallation;
+    private Snapshot modelFiles;
     private Component modelStatus;
-    private LocalModelProfile installAfterSave;
+    private LocalModelProfile checkAfterSave;
 
     public WheelSettingsScreen(Screen parent) {
         this(parent, null);
@@ -107,7 +107,8 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
     }
 
     private void home() {
-        var sections = new ArrayList<>(List.of(Scope.APPEARANCE, Scope.FPS, Scope.MEMORY, Scope.RULES, Scope.UTILITY, Scope.LEARNING));
+        var sections = new ArrayList<>(List.of(Scope.APPEARANCE, Scope.MEMORY, Scope.RULES, Scope.UTILITY, Scope.LEARNING));
+        if (FpsAdaptationConfig.SPEC.isLoaded() && FpsAdaptation.completed()) sections.add(1, Scope.FPS);
         if (NeuralConfig.ONLINE) sections.add(Scope.ONLINE);
         int w = (right - left - 44) / 2;
         for (int i = 0; i < sections.size(); i++) {
@@ -188,13 +189,17 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
         rows.clear();
         labels.clear();
         modelButton = null;
-        modelInstallation = null;
+        modelFiles = null;
         firstRow = FIRST;
         if (scope == Scope.LEARNING && folder.equals("deepAnalysis") && ownsIntegratedWorld() && LearningConfig.SPEC.isLoaded()) {
-            modelButton = addRenderableWidget(new Flat(right - 130, FIRST, 114, 20, text(MODEL_KEY + "install"), b -> installModel()));
+            modelButton = addRenderableWidget(new Flat(right - 130, FIRST, 114, 20, text(MODEL_KEY + "files"), b -> {
+                if (remainingTicks == 0 && LearningConfig.SPEC.isLoaded())
+                    LocalModelNotice.showFiles(this, draftProfile(), !changesLocalModel(changes()));
+            }));
+            modelButton.setTooltip(Tooltip.create(text(MODEL_KEY + "hint")));
             rows.add(modelButton);
             firstRow += ROW;
-            pollModelInstallation();
+            pollModelFiles();
         }
         String prefix = folder.isEmpty() ? "" : folder + ".";
         String query = searchText.strip().toLowerCase(Locale.ROOT);
@@ -366,49 +371,23 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
                 || changes.containsKey(Scope.LEARNING.field(LearningConfig.DEEP_MODEL_PROFILE).id());
     }
 
-    private static boolean localModelEnabled() {
-        return LearningConfig.SPEC.isLoaded() && LearningConfig.DEEP_REVIEW.get()
-                && LearningConfig.NEURAL_ENABLED.get() && LearningConfig.DEEP_INSTALLED_MODEL.get();
-    }
-
-    private void pollModelInstallation() {
+    private void pollModelFiles() {
         modelPollTicks = 5;
-        modelInstallation = ownsIntegratedWorld() && LearningConfig.SPEC.isLoaded()
+        modelFiles = ownsIntegratedWorld() && LearningConfig.SPEC.isLoaded()
                 ? LocalModelInstaller.snapshot(LearningConfig.DEEP_MODEL_PROFILE.get()) : null;
     }
 
-    private boolean canInstallModel(Map<String, Change> changes) {
-        return modelInstallation != null && !modelInstallation.running() && remainingTicks == 0
-                && !changesLocalModel(changes) && localModelEnabled()
-                && modelInstallation.phase() != Phase.READY && modelInstallation.phase() != Phase.UNSUPPORTED;
+    private LocalModelProfile draftProfile() {
+        return LocalModelProfile.valueOf(value(Scope.LEARNING.field(LearningConfig.DEEP_MODEL_PROFILE)));
     }
 
-    private void installModel() {
-        if (!ownsIntegratedWorld()) return;
-        var changes = changes();
-        pollModelInstallation();
-        if (canInstallModel(changes)) {
-            var profile = LearningConfig.DEEP_MODEL_PROFILE.get();
-            LocalModelNotice.askDownload(this, profile, approved -> {
-                if (approved) LocalModelNotice.installIfEnabled(minecraft, profile);
-                pollModelInstallation();
-                updateInstallButton(changes());
-            });
-        }
-        updateInstallButton(changes);
-    }
-
-    private void updateInstallButton(Map<String, Change> changes) {
+    private void updateModelButton(Map<String, Change> changes) {
         if (modelButton == null) return;
-        modelButton.active = canInstallModel(changes);
-        if (modelInstallation != null) modelStatus = modelStatus(modelInstallation, changes);
-        String label = modelInstallation == null ? "install" : switch (modelInstallation.phase()) {
-            case PREPARING, RUNTIME, MODEL, VERIFYING -> "installing";
-            case PAUSED -> "resume";
-            case FAILED, TLS_ERROR, NO_SPACE, BUSY -> "retry";
-            default -> "install";
-        };
-        modelButton.setMessage(text(MODEL_KEY + label));
+        modelButton.active = modelFiles != null && remainingTicks == 0;
+        if (modelFiles == null) return;
+        if (changesLocalModel(changes)) modelStatus = text(MODEL_KEY + "apply_first");
+        else if (modelFiles.phase() == Phase.IDLE && !LocalModelNotice.enabled()) modelStatus = text(MODEL_KEY + "enable_first");
+        else modelStatus = LocalModelNotice.status(modelFiles.phase());
     }
 
     private void updateButtons() {
@@ -418,21 +397,21 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
         previous.active = remainingTicks == 0 && page > 0;
         next.active = remainingTicks == 0 && page+1 < pageCount;
         search.active = remainingTicks == 0;
-        updateInstallButton(changes);
+        updateModelButton(changes);
     }
 
     private void save() {
         if (!editable()) return;
         var changes = changes();
         if (scope == Scope.LEARNING && ownsIntegratedWorld() && changesLocalModel(changes)) {
-            var profile = LocalModelProfile.valueOf(value(scope.field(LearningConfig.DEEP_MODEL_PROFILE)));
-            if (LocalModelNotice.shouldDownload(minecraft, enabledInDraft(LearningConfig.DEEP_REVIEW),
-                    enabledInDraft(LearningConfig.NEURAL_ENABLED), enabledInDraft(LearningConfig.DEEP_INSTALLED_MODEL), profile)) {
-                LocalModelNotice.askDownload(this, profile, approved -> {
-                    if (approved && editable()) save(changes, profile);
-                });
-                return;
-            }
+            var profile = draftProfile();
+            LocalModelNotice.applyWithConsent(this, enabledInDraft(LearningConfig.DEEP_REVIEW),
+                    enabledInDraft(LearningConfig.NEURAL_ENABLED), enabledInDraft(LearningConfig.DEEP_INSTALLED_MODEL), profile,
+                    approved -> {
+                        if (editable() && changes.equals(changes()) && (approved == null || approved == draftProfile()))
+                            save(changes, approved);
+                    });
+            return;
         }
         save(changes, null);
     }
@@ -444,7 +423,7 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
     private void save(Map<String, Change> changes, LocalModelProfile approvedProfile) {
         if (scope.world) {
             requestId = ++nextSave;
-            installAfterSave = approvedProfile;
+            checkAfterSave = approvedProfile;
             if (!WheelNetwork.saveWorldSettings(requestId, scope, changes)) {
                 saved(Result.TOO_LARGE);
                 return;
@@ -478,13 +457,13 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
     }
 
     private void saved(Result result) {
-        var approvedProfile = installAfterSave;
-        installAfterSave = null;
+        var approvedProfile = checkAfterSave;
+        checkAfterSave = null;
         status = result;
         remainingTicks = 0;
         if (result == Result.SAVED) read();
         if (result == Result.CONFLICT && scope.world) updateWorldValues(true);
-        if (result == Result.SAVED && scope == Scope.LEARNING) LocalModelNotice.installIfEnabled(minecraft, approvedProfile);
+        if (result == Result.SAVED && scope == Scope.LEARNING) LocalModelNotice.checkIfEnabled(minecraft, approvedProfile);
         refresh();
     }
 
@@ -493,8 +472,8 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
         for (var widget : rows) if (widget instanceof EditBox input) input.tick();
         if (remainingTicks > 0 && --remainingTicks == 0) saved(Result.FAILED);
         if (modelButton != null && --modelPollTicks <= 0) {
-            pollModelInstallation();
-            updateInstallButton(changes());
+            pollModelFiles();
+            updateModelButton(changes());
         }
     }
 
@@ -523,7 +502,7 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
             g.drawCenteredString(font, fit(font, text(minecraft.level == null ? "enter_world" : "home_hint").getString(),
                     right - left - 30), width / 2, top + 23, MUTED);
         } else {
-            if (modelInstallation != null) renderModelInstallation(g);
+            if (modelFiles != null) renderModelFiles(g);
             int room = (right - left - 42) / 2;
             for (Label row : labels)
                 g.drawString(font, fit(font, row.title().getString(), room), left + 16, row.y() + 6,
@@ -539,25 +518,12 @@ public final class WheelSettingsScreen extends Screen implements AdaptationScree
         super.render(g, mx, my, partialTick);
     }
 
-    private static Component modelStatus(Snapshot snapshot, Map<String, Change> changes) {
-        Phase phase = snapshot.phase();
-        Component line = text(MODEL_KEY + "phase." + phase.name().toLowerCase(Locale.ROOT));
-        if ((phase == Phase.RUNTIME || phase == Phase.MODEL) && snapshot.total() > 0) {
-            long percent = Math.max(0, Math.min(100, Math.round(100.0 * snapshot.bytes() / snapshot.total())));
-            line = text(MODEL_KEY + "progress", line, percent);
-        } else if (phase == Phase.IDLE) {
-            if (changesLocalModel(changes)) line = text(MODEL_KEY + "apply_first");
-            else if (!localModelEnabled()) line = text(MODEL_KEY + "enable_first");
-        }
-        return line;
-    }
-
-    private void renderModelInstallation(GuiGraphics g) {
+    private void renderModelFiles(GuiGraphics g) {
         int room = modelButton.getX() - left - 24;
-        g.drawString(font, fit(font, modelInstallation.profile().label, room), left + 16, FIRST, TEXT, false);
-        int color = switch (modelInstallation.phase()) {
+        g.drawString(font, fit(font, draftProfile().label, room), left + 16, FIRST, TEXT, false);
+        int color = modelFiles.profile() != draftProfile() ? MUTED : switch (modelFiles.phase()) {
             case READY -> GOOD;
-            case FAILED, TLS_ERROR, NO_SPACE, UNSUPPORTED -> WARN;
+            case REPAIR, FAILED, TLS_ERROR, NO_SPACE, UNSUPPORTED -> WARN;
             default -> MUTED;
         };
         g.drawString(font, fit(font, modelStatus.getString(), room), left + 16, FIRST + 10, color, false);

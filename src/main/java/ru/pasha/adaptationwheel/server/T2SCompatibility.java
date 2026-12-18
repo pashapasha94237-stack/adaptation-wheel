@@ -12,7 +12,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.common.capabilities.Capability;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.living.MobEffectEvent;
 import net.minecraftforge.eventbus.api.*;
 import net.minecraftforge.fml.ModList;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
@@ -154,12 +153,12 @@ public final class T2SCompatibility {
         session.lastExposure.put(key,p.tickCount);AdaptationEvents.recordExposure(p,key,false);
     }
     /** Icon refreshes every tick are not new infections and must not grant +30% per refresh. */
-    public static boolean effectAdded(ServerPlayer p,MobEffectEvent.Added event){
-        Condition c=BY_KEY.get(NegativeEffects.key(event.getEffectInstance().getEffect()));
+    static boolean effectAdded(ServerPlayer p,MobEffect effect,boolean stronger){
+        Condition c=BY_KEY.get(NegativeEffects.key(effect));
         if(c==null||!available())return false;
         Session session=SESSIONS.computeIfAbsent(p,ignored->new Session());
         boolean first=session.exposed.add(c.key);
-        if(first||event.getOldEffectInstance()!=null&&event.getEffectInstance().getAmplifier()>event.getOldEffectInstance().getAmplifier())expose(p,session,c.key);
+        if(first||stronger)expose(p,session,c.key);
         return true;
     }
     @SubscribeEvent(priority=EventPriority.HIGHEST)

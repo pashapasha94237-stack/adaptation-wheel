@@ -108,7 +108,7 @@ public final class GuidedShots {
         var shots=SHOTS.get(entity.level());
         return shots==null?null:shots.get(entity.getUUID());
     }
-    private static boolean embedded(Entity entity){
+    static boolean embedded(Entity entity){
         if(!(entity instanceof AbstractArrow))return false;
         try{return IN_GROUND.getBoolean(entity);}catch(IllegalAccessException ignored){return true;}
     }

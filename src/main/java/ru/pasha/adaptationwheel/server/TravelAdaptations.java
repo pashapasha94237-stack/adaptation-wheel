@@ -1,24 +1,25 @@
 package ru.pasha.adaptationwheel.server;
 
-import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TridentItem;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -40,11 +41,8 @@ public final class TravelAdaptations {
     public static final double HERE=12;
     /** Stage IV hands the eye back only to a thrower this close to where it ends. */
     public static final double RETURN_RANGE=64;
-    // Entity.equals is the entity id, which the client and server player share in single player: one map per side.
-    // A respawned player takes the old id too, so a mark also names the object it was made for. The time is the
-    // level's game time, which the server sends to the client, so a lagging server does not stretch its own window.
-    private record Wet(int player,long time){}
-    private static final Map<Player,Wet> WET_CLIENT=new WeakHashMap<>(),WET_SERVER=new WeakHashMap<>();
+    /** Last wet game tick on the actual stack. Ordinary inventory sync also carries it to the next holder. */
+    private static final String LAST_WET="adaptationwheel:last_wet";
     private static final String OWNER="adaptationwheel_eye_owner";
     /** An eye about to drop for a stage IV owner: the item it drops goes to the owner instead (see {@link #join}). */
     private static EyeOfEnder returning;
@@ -54,40 +52,45 @@ public final class TravelAdaptations {
     // ---- RIPTIDE ----------------------------------------------------------------------------------------------
 
     /** TridentItem.use asks "in water or rain?" for a Riptide trident: a refusal starts the adaptation and is explained. */
-    public static boolean riptideUse(Player p){
-        if(p.isInWaterOrRain())return true;
-        int stage=MetaHooks.stage(p,MetaMechanic.RIPTIDE);
-        if(stage>=3||stage==2&&damp(p))return true;
+    public static boolean riptideUse(Player p, InteractionHand hand){
+        if(riptideRelease(p,p.getItemInHand(hand)))return true;
         if(p instanceof ServerPlayer server){
+            int stage=MetaHooks.stage(server,MetaMechanic.RIPTIDE);
             MetaServer.attempt(server,MetaMechanic.RIPTIDE);
             if(stage>=1)server.displayClientMessage(Component.translatable(stage>=2?"meta.adaptationwheel.dry_riptide.dried":"meta.adaptationwheel.dry_riptide.need").withStyle(ChatFormatting.GOLD),true);
         }
         return false;
     }
     /** TridentItem.releaseUsing asks the same when the trident is let go. */
-    public static boolean riptideRelease(Player p){
-        if(p.isInWaterOrRain())return true;
+    public static boolean riptideRelease(Player p, ItemStack trident){
+        if(p.isInWaterOrRain()){
+            if(MetaHooks.stage(p,MetaMechanic.RIPTIDE)>=2)markWet(p,trident);
+            return true;
+        }
         int stage=MetaHooks.stage(p,MetaMechanic.RIPTIDE);
-        return stage>=3||stage==2&&damp(p);
+        return stage>=3||stage==2&&damp(p,trident);
     }
     /** TridentItem.releaseUsing: the dash itself (Player.push); out of water, rain, snow and the wet time it is weaker. */
-    public static void riptidePush(Player p,double x,double y,double z){
-        double k=power(p)/100D;
+    public static void riptidePush(Player p,double x,double y,double z,ItemStack trident){
+        double k=power(p,trident)/100D;
         p.push(x*k,y*k,z*k);
     }
     /** Dash power in percent: 100 where vanilla would dash, less on dry land at stages III and IV. */
-    public static int power(Player p){
+    private static int power(Player p,ItemStack trident){
         if(p.isInWaterOrRain())return 100;
         int stage=MetaHooks.stage(p,MetaMechanic.RIPTIDE);
-        if(stage<3||damp(p))return 100;
+        if(stage<3||damp(p,trident))return 100;
         return stage>=4?(MetaConfig.SERVER.isLoaded()?MetaConfig.RIPTIDE_DRY_POWER.get():75):STAGE3_POWER;
     }
     /** From stage II snowfall counts as rain, and the trident stays wet for a while after water or rain. */
-    static boolean damp(Player p){
-        var wet=(p.level().isClientSide?WET_CLIENT:WET_SERVER).get(p);
-        // No lower bound: each time packet sets the client's clock back to the server's, so it can read a moment
-        // before the mark was made.
-        return wet!=null&&wet.player()==System.identityHashCode(p)&&p.level().getGameTime()-wet.time()<=WET_TICKS||snowing(p);
+    private static boolean damp(Player p,ItemStack trident){
+        var tag=trident.getTag();
+        // A time-sync packet can briefly move the client clock behind the mark.
+        return (tag!=null && tag.contains(LAST_WET, Tag.TAG_LONG)
+                && p.level().getGameTime()-tag.getLong(LAST_WET)<=WET_TICKS) || snowing(p);
+    }
+    private static void markWet(Player player,ItemStack trident){
+        trident.getOrCreateTag().putLong(LAST_WET,player.level().getGameTime());
     }
     /** Like Entity.isInRain, for snow: at the feet or the top of the player, under open sky where it snows. */
     static boolean snowing(Player p){
@@ -101,12 +104,10 @@ public final class TravelAdaptations {
     @SubscribeEvent public static void playerTick(TickEvent.PlayerTickEvent event){
         if(event.phase!=TickEvent.Phase.END)return;var p=event.player;
         if(!p.isInWaterOrRain()||MetaHooks.stage(p,MetaMechanic.RIPTIDE)<2)return;
-        var marks=p.level().isClientSide?WET_CLIENT:WET_SERVER;
-        // put keeps an equal key that is already there: after a respawn that is the old object, and the GC would take the mark with it
-        marks.remove(p);marks.put(p,new Wet(System.identityHashCode(p),p.level().getGameTime()));
+        for(ItemStack held : p.getHandSlots()){
+            if(held.getItem() instanceof TridentItem && EnchantmentHelper.getRiptide(held)>0)markWet(p,held);
+        }
     }
-    /** The client builds a new player on every dimension change, which drops its mark; the server keeps its player, so it drops the mark itself. */
-    @SubscribeEvent public static void changedDimension(PlayerEvent.PlayerChangedDimensionEvent event){WET_SERVER.remove(event.getEntity());}
 
     // ---- ENDER_EYE --------------------------------------------------------------------------------------------
 
@@ -163,5 +164,5 @@ public final class TravelAdaptations {
         p.level().playSound(null,p.getX(),p.getY(),p.getZ(),SoundEvents.ITEM_PICKUP,SoundSource.PLAYERS,.3F,1.4F);
         p.displayClientMessage(Component.translatable("meta.adaptationwheel.shattered_eye.returned").withStyle(ChatFormatting.AQUA),true);
     }
-    @SubscribeEvent public static void stop(ServerStoppedEvent event){returning=null;returningTo=null;WET_SERVER.clear();}
+    @SubscribeEvent public static void stop(ServerStoppedEvent event){returning=null;returningTo=null;}
 }

@@ -17,9 +17,13 @@ public final class FpsFrameSamplerTest {
         close(4,harness.state.qualifyingSeconds(),"Rendered frames have counted four measured seconds");
         harness.frames(30,1);
         check(harness.state.started(),"30 actual render frames per second start after five measured seconds");
-        harness.frames(30,10);
-        check(harness.state.level()==1,"Ten real low-FPS seconds complete the first stage");
+        harness.frames(30,5);
+        check(harness.state.level()==1,"Five real low-FPS seconds complete the first stage");
         close(0,harness.state.currentElapsedSeconds(),"No free work or timestamp rounding at stage completion");
+        harness.frames(30,49);
+        check(harness.state.level()==3 && !harness.state.completed(),"No reward at 59 seconds");
+        harness.frames(30,1);
+        check(harness.state.completed(),"Exactly 60 seconds including qualification unlocks the profile");
     }
 
     private static void openingMenusDoesNotKeepRestarting() {
@@ -34,9 +38,9 @@ public final class FpsFrameSamplerTest {
         check(harness.state.started(),"Repeated brief checks cannot permanently prevent a 30-FPS start");
         harness.frames(30,7);
         harness.pause(60);
-        close(7,harness.state.currentElapsedSeconds(),"Menu time never advances an active stage");
+        close(7,harness.state.elapsedSeconds(),"Menu time never advances an active stage");
         harness.frames(30,1);
-        close(8,harness.state.currentElapsedSeconds(),"Only resumed gameplay advances work");
+        close(8,harness.state.elapsedSeconds(),"Only resumed gameplay advances work");
     }
 
     private static void healthyFpsAndLoadingInterruptQualification() {

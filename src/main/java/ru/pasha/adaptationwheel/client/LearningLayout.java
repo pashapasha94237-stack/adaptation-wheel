@@ -23,6 +23,7 @@ final class LearningLayout {
     final int hintsX, hintsY, buttonX, buttonY, buttonW, buttonH;
     final int experimentX, experimentY, experimentW, experimentStatusY, experimentEndY;
     final int experimentButtonX, experimentButtonY, experimentButtonW;
+    final int modelFilesX, modelFilesW;
 
     LearningLayout(int width, int height) {
         compact = width < COMPACT_BELOW_WIDTH || height < WIDE_MIN_HEIGHT;
@@ -94,6 +95,8 @@ final class LearningLayout {
         experimentButtonX = experimentX + experimentW - experimentButtonW;
         experimentButtonY = experimentY + (compact ? 8 : 0);
         hintsX = compact ? textX : experimentX + experimentW + 10;
+        modelFilesW = 64;
+        modelFilesX = buttonX - 6 - modelFilesW;
     }
 
     int cardX(int index) {
@@ -139,8 +142,8 @@ final class LearningLayout {
     }
 
     /** Width left for the key hints at the bottom, before the «Назад» button. */
-    int hintsWidth() {
-        return buttonX - 8 - hintsX;
+    int hintsWidth(boolean showModelFiles) {
+        return (showModelFiles ? modelFilesX : buttonX) - 8 - hintsX;
     }
 
     /** ←→ (↑↓ in the list) move between the modes and stop at the ends. */
@@ -166,8 +169,9 @@ final class LearningLayout {
 
     enum Plural { ONE, FEW, MANY }
 
-    /** Russian noun form after a number: 1/21 наблюдение, 2–4/22 наблюдения, 0/5–20/11–14 наблюдений. */
-    static Plural plural(int value) {
+    /** Russian noun form after a number: 1/21 наблюдение, 2-4/22 наблюдения, 0/5-20/11-14 наблюдений. */
+    static Plural plural(int value, String language) {
+        if (!"ru_ru".equals(language)) return value == 1 ? Plural.ONE : Plural.MANY;
         int n = Math.abs(value), last = n % 10, tens = n % 100;
         if (last == 1 && tens != 11) return Plural.ONE;
         if (last >= 2 && last <= 4 && (tens < 12 || tens > 14)) return Plural.FEW;

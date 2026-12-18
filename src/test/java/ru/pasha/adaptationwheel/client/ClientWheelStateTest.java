@@ -14,11 +14,13 @@ public final class ClientWheelStateTest {
         slowServerCannotAccumulatePredictionDrift();
         countdownHonorsStageChangesAndWorkResets();
         classicMotionKeepsItsPose();
+        turnAudioFollowsMotion();
+        ownerDeltasAndVisuals();
         ClientWheelState.clear();
         accept(true,true,entry(3,true,true,true),3);
         float idle=state().turn(0);ticks(100);
         close(state().turn(0),idle,"Ordinary stages never spin continuously");
-        accept(true,true,entry(4,true,true,true),4);ticks(40);
+        accept(true,true,entry(4,true,true,true),4);ticks(60);
         float a=state().turn(0);ticks(20);float b=state().turn(0);
         close(b-a,Mth.PI/2,"Fifth stage continues rotating after its completion step animation");
         accept(true,true,entry(4,true,true,true),4);
@@ -33,29 +35,125 @@ public final class ClientWheelStateTest {
         accept(true,false,entry(4,true,true,true),4);ticks(20);
         close(state().turn(0),paused,"Unequipped wheel cannot spin");
         accept(true,true,entry(4,true,true,true),4);ticks(10);float finishStart=state().turn(0);
-        accept(true,true,entry(5,true,false,false),5);ticks(18);
+        accept(true,true,entry(5,true,false,false),5);ticks(60);
         close(state().turn(0)-finishStart,Mth.PI/4,"Completion adds one final discrete turn");
         float finished=state().turn(0);ticks(100);
         close(state().turn(0),finished,"Completed existence adaptation stops rotating");
         ClientWheelState.clear();
         System.out.println("ClientWheelStateTest: normal and slow server clocks, jitter, pause, reset and wheel rotation passed.");
     }
+    private static void ownerDeltasAndVisuals() {
+        ClientWheelState.clear();
+        var old = new WheelEntry("damage:minecraft:fall","",true,false,1,400,0,true,true);
+        var hit = new WheelEntry(old.key(),"",true,false,1,410,2,true,true);
+        var removed = new WheelEntry("mob:minecraft:zombie","",true,false,4,0,0,false,false);
+        var added = entry(4,true,true,true);
+        if (ClientWheelState.acceptOwner(ID,true,true,true,List.of(old),List.of(),1,100,2,false))
+            throw new AssertionError("A delta needs an owner baseline");
+        ClientWheelState.acceptOwner(ID,true,true,true,List.of(old,removed),List.of(),1,100,1,true);
+        ticks(10);
+        double before = state().remaining(old,0);
+        if (!ClientWheelState.acceptOwner(ID,true,true,false,List.of(hit,added),List.of(removed.key()),2,110,2,false))
+            throw new AssertionError("The next delta must apply");
+        if (!state().entries().equals(List.of(hit,added)) || state().nightVision())
+            throw new AssertionError("Replace, remove and append in order, and apply owner flags");
+        linearClose(state().remaining(hit,0),before,"Hit and membership deltas preserve the timer");
+        linearClose(state().hitFlashAge(hit.key(),0),0,"Repeat-hit delta flashes");
+        if (ClientWheelState.acceptOwner(ID,false,false,false,List.of(),List.of(hit.key()),3,111,4,false)
+                || !state().entries().equals(List.of(hit,added)))
+            throw new AssertionError("A gap must not partially apply");
+        ClientWheelState.acceptOwner(ID,true,true,true,List.of(),List.of(),2,112,5,true);
+        if (!state().entries().isEmpty() || state().existenceAdapting())
+            throw new AssertionError("Full resync must replace rows and exit the old spin");
+
+        if (!ClientWheelState.acceptOwnerChunk(ID,true,true,true,List.of(hit),List.of(),2,113,6,true,0,false)
+                || !state().entries().isEmpty())
+            throw new AssertionError("A partial full snapshot stays invisible");
+        if (!ClientWheelState.acceptOwnerChunk(ID,true,true,true,List.of(added),List.of(),2,113,6,true,1,true)
+                || !state().entries().equals(List.of(hit,added)))
+            throw new AssertionError("The complete chunk batch replaces rows in transmission order");
+        if (ClientWheelState.acceptOwnerChunk(ID,true,true,true,List.of(removed),List.of(),2,114,7,false,1,true)
+                || !state().entries().equals(List.of(hit,added)))
+            throw new AssertionError("An incomplete chunk batch needs a resync");
+
+        int watcher = ID + 1;
+        ClientWheelState.acceptVisual(watcher,true,true,true,4,112);
+        var remote = ClientWheelState.get(watcher);
+        if (!remote.entries().isEmpty() || !remote.existenceAdapting() || remote.nightVision())
+            throw new AssertionError("Remote state contains visual activity only");
+        float start = remote.turn(0);
+        ticks(20);
+        float turned = remote.turn(0);
+        close(turned-start,Mth.PI/2,"Display-only existence spins without rows");
+        ClientWheelState.acceptVisual(watcher,true,true,false,5,132);
+        close(ClientWheelState.get(watcher).turn(0),turned,"Stopping remote spin keeps the angle");
+        ticks(60);
+        close(ClientWheelState.get(watcher).turn(0),turned+Mth.PI/4,"A remote revision queues the discrete turn");
+        ClientWheelState.acceptVisual(watcher,true,true,true,4,112);
+        if (ClientWheelState.get(watcher).existenceAdapting())
+            throw new AssertionError("An older visual packet cannot rewind state");
+        ClientWheelState.remove(ID);
+        if (ClientWheelState.acceptOwner(ID,true,true,true,List.of(),List.of(),2,150,7,false))
+            throw new AssertionError("Respawn or level leave discards the baseline");
+        ClientWheelState.clear();
+    }
+    private static void turnAudioFollowsMotion() {
+        var cadence = new ru.pasha.adaptationwheel.core.WheelTurnCadence();
+        cadence.add(2);
+        for (int i=0; i<=240; i++) {
+            if (i==6 || i==129) cadence.add(1);
+            boolean due = i==0 || i==60 || i==120 || i==180;
+            if (cadence.startDue(i)!=due || cadence.startDue(i)) throw new AssertionError("Sound overlap or missed turn at "+i);
+        }
+        if (!cadence.idle(240)) throw new AssertionError("Finished sound queue retained");
+        cadence.add(1);
+        if (!cadence.startDue(300)) throw new AssertionError("A later turn starts immediately");
+        var preview = new ClassicWheelMotion.StageQueue();
+        preview.advance(0);
+        preview.advance(.1);
+        if (!preview.takeSound(0) || preview.takeSound(0) || preview.takeSound(2.999)
+                || !preview.takeSound(3.0) || preview.takeSound(6.01)) throw new AssertionError("Preview sound cadence");
+        preview.advance(7);
+        preview.reset(0);
+        if (preview.takeSound(7)) throw new AssertionError("Preview sound survived switching skins");
+        linearClose(ClassicWheelMotion.stages(0, ClassicWheelMotion.STEP, 1, 1.55).yaw(), Math.toRadians(48.5),
+                "Strike at maximum overshoot");
+        linearClose(ClassicWheelMotion.stages(0, ClassicWheelMotion.STEP, 1, 1.75).yaw(), Math.toRadians(43.8),
+                "Return catch at the recoil");
+        double last = 0;
+        for (int ms = 1; ms <= 3000; ms++) {
+            double time = ms / 1000.0;
+            double yaw = Math.toDegrees(ClassicWheelMotion.stepYaw(time));
+            if (Math.abs(yaw - last) > .10 || yaw < -5.0001 || yaw > 48.5001)
+                throw new AssertionError("Discontinuous motion at " + ms + " ms");
+            if (ms > 160 && ms <= 1550 && yaw < last) throw new AssertionError("Tooth reversed at " + ms);
+            last = yaw;
+        }
+        linearClose(last,45,"One full recording leaves the wheel exactly one step ahead");
+        var tail = ClassicWheelMotion.stages(0, ClassicWheelMotion.STEP, 1, 2.4);
+        if (tail.lift() <= 0) throw new AssertionError("Resonance ends prematurely");
+        closePose(ClassicWheelMotion.stages(0,ClassicWheelMotion.STEP,1,3.0),
+                ClassicWheelMotion.still(ClassicWheelMotion.STEP),"No motion left after the recording");
+    }
+
     private static void classicMotionKeepsItsPose() {
         ClientWheelState.clear();
         accept(true,true,entry(2,true,true,true),2);
         accept(true,true,entry(3,true,true,true),3);
         double start=state().classicPose(0).yaw();
-        ticks(2);
-        var anticipation=state().classicPose(.8f);
+        ticks(3);
+        var anticipation=state().classicPose(.2f);
         linearClose(anticipation.yaw(),start-Math.toRadians(5),"First classic click winds back five degrees");
         linearClose(anticipation.lift(),-.018,"First classic click dips");
-        ticks(8);
+        ticks(28);
         var inFlight=state().classicPose(0);
+        linearClose(inFlight.yaw(), start + Math.toRadians(48.5), "Classic strike on tick 31");
+        linearClose(state().turn(0),inFlight.yaw(),"Alternate looks share the stage impact");
         accept(true,true,entry(3,true,true,true),4);
         closePose(state().classicPose(0),inFlight,"A queued click keeps the current pose");
-        ticks(8);
+        ticks(29);
         closePose(state().classicPose(0),ClassicWheelMotion.still(start+ClassicWheelMotion.STEP),"The second click starts at the first latch");
-        ticks(18);
+        ticks(60);
         closePose(state().classicPose(0),ClassicWheelMotion.still(start+2*ClassicWheelMotion.STEP),"Two clicks produce exactly 90 degrees");
 
         var settled=state().classicPose(0);
@@ -70,7 +168,7 @@ public final class ClientWheelStateTest {
         var beforeStop=state().classicPose(0);
         accept(true,true,entry(5,true,false,false),5);
         closePose(state().classicPose(0),beforeStop,"The fifth-stage click starts at the current spin angle");
-        ticks(18);
+        ticks(60);
         var afterStop=state().classicPose(0);
         closePose(afterStop,ClassicWheelMotion.still(afterStop.yaw()),"The wheel settles level again");
         ticks(80);

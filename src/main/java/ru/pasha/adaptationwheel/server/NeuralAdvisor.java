@@ -1,6 +1,5 @@
 package ru.pasha.adaptationwheel.server;
 
-import com.google.gson.*;
 import java.util.*;
 import java.util.concurrent.*;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,23 +18,46 @@ public final class NeuralAdvisor {
         String retryKey(String key) {return key+"|"+owner+"|"+direct+"|"+damage+"|"+effects;}
     }
     private record Cached(AdviceContext context,NeuralAdvice advice){}
+    private record Waiting(String key, AdviceContext context) {}
     private static final Map<ServerPlayer,AdviceCache> CACHE=new WeakHashMap<>();
     private static final LinkedHashMap<String,Long> RETRIES=new LinkedHashMap<>();
     private static final ArrayDeque<Long> REQUESTS=new ArrayDeque<>();
     private static final ThreadPoolExecutor WORKER=new ThreadPoolExecutor(0,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(4),r->{Thread t=new Thread(r,"Adaptation-neural-advisor");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
     private static long nextRequest,generation;private static volatile String serviceStatus="unconfigured";
     private static NeuralConfig.RemoteSettings settings;
-    private static Future<?> pending;
     private static NeuralTransport transport;
     private NeuralAdvisor(){}
     private static boolean keepLocal(int confidence,String reason) {
-        return confidence>=85||"species.main".equals(reason);
+        return confidence>=85 || "species.main".equals(reason) || "learned.research".equals(reason)
+                || "learned.observation".equals(reason) || "learned.pretrained".equals(reason);
     }
     private static AdaptationAnalysis.Decision withAdvice(NeuralAdvice advice,int observations,AdaptationAnalysis.Memory memory) {
         return new AdaptationAnalysis.Decision(advice.profile(),advice.timings(),Math.min(80,advice.confidence()),"online.advisory",observations,memory,true);
     }
     static final class AdviceCache {
         private final Map<String,Cached> entries=new LinkedHashMap<>();
+        private Waiting waiting;
+        private Future<?> pending;
+
+        void interrupt() {
+            if (pending != null) pending.cancel(true);
+            pending = null;
+        }
+
+        boolean isWaiting(String key, AdviceContext context) {
+            return waiting != null && waiting.key().equals(key) && waiting.context().equals(context);
+        }
+
+        void start(String key, AdviceContext context) {
+            waiting = new Waiting(key, context);
+        }
+
+        void cancel(CombatKnowledge knowledge) {
+            if (waiting == null) return;
+            String key = waiting.key();
+            waiting = null;
+            if (knowledge.summary(key).advisor().equals("pending")) knowledge.advisor(key, "local");
+        }
 
         AdaptationAnalysis.Decision lookup(String key,AdviceContext current,AdaptationAnalysis.Decision local) {
             Cached cached=entries.get(key);
@@ -46,7 +68,9 @@ public final class NeuralAdvisor {
         // Runs on the server thread, with the current summary and snapshot, after the transport finishes.
         boolean complete(String key,AdviceContext requested,CombatKnowledge knowledge,AdaptationState state,
                          AdaptationAnalysis.Memory memory,NeuralAdvice received,String mode) {
-            if(!requested.equals(AdviceContext.of(knowledge.summary(key))))return false;
+            boolean matching = requested.equals(AdviceContext.of(knowledge.summary(key)));
+            if (isWaiting(key, requested)) cancel(knowledge);
+            if (!matching) return false;
             if(received!=null&&"online".equals(mode)){
                 var snapshot=state.snapshot(key);
                 if(snapshot==null)return false;
@@ -85,19 +109,23 @@ public final class NeuralAdvisor {
         var summary=knowledge.summary(key);var context=AdviceContext.of(summary);
         var cache=CACHE.computeIfAbsent(p,ignored->new AdviceCache());
         var answer=cache.lookup(key,context,local);
-        knowledge.advisor(key,answer==local?"pending":"online");
+        knowledge.advisor(key,answer!=local?"online":cache.isWaiting(key,context)?"pending":"local");
         if(local.observations()<2)return answer;
         long now=System.nanoTime();String requestKey=context.retryKey(key);
         REQUESTS.removeIf(t->now-t>=3_600_000_000_000L);
         if(now<nextRequest||now-RETRIES.getOrDefault(requestKey,Long.MIN_VALUE/2)<300_000_000_000L||REQUESTS.size()>=NeuralConfig.REQUESTS_PER_HOUR.get())return answer;
         if(RETRIES.size()>=256)RETRIES.remove(RETRIES.keySet().iterator().next());RETRIES.put(requestKey,now);REQUESTS.addLast(now);nextRequest=now+60_000_000_000L;
-        String env=remote.keyEnv();String apiKey=env.matches("[A-Za-z_][A-Za-z0-9_]{0,127}")?System.getenv(env):null;
-        JsonObject facts=facts(key,local,summary);
+        var facts = NeuralTransport.AttackFacts.from(local);
         var server=p.server;var uuid=p.getUUID();long epoch=generation;
-        try{pending=WORKER.submit(()->{
+        try{cache.pending=WORKER.submit(()->{
             if(remote!=NeuralConfig.remoteSettings())return;
             NeuralAdvice result=null;String status="fallback";
-            try{if(transport==null)transport=new NeuralTransport();result=transport.request(remote.endpoint(),remote.model(),apiKey,facts,remote.strictSchema(),remote.timeout());if(result.confidence()<65)throw new IllegalArgumentException("Low confidence");status="online";}
+            try {
+                if (transport == null) transport = new NeuralTransport();
+                result = transport.request(facts, remote.strictSchema(), remote.timeout());
+                if (result.confidence() < 65) throw new IllegalArgumentException("Low confidence");
+                status = "online";
+            }
             catch(InterruptedException cancelled){Thread.currentThread().interrupt();return;}
             catch(Exception failure){com.mojang.logging.LogUtils.getLogger().warn("Neural advice unavailable ({}); using local analysis",failure.getClass().getSimpleName());}
             NeuralAdvice received=result;String mode=status;
@@ -105,25 +133,29 @@ public final class NeuralAdvisor {
                 refreshSettings();
                 if(epoch!=generation||remote!=NeuralConfig.remoteSettings())return;
                 serviceStatus="online".equals(mode)?"ready":"fallback";
-                ServerPlayer current=server.getPlayerList().getPlayer(uuid);if(current!=p||!AdaptationEvents.active(p)||!AdaptationEvents.state(p).categoryEnabled(key))return;
-                if(CACHE.get(p)!=cache)return;
+                ServerPlayer current=server.getPlayerList().getPlayer(uuid);
+                if(current!=p||CACHE.get(p)!=cache)return;
+                if(!AdaptationEvents.active(p)||!AdaptationEvents.state(p).categoryEnabled(key)){cache.cancel(CombatObserver.knowledge(p));return;}
                 if(cache.complete(key,context,CombatObserver.knowledge(p),AdaptationEvents.state(p),
                         SmartAttackAnalyzer.memory(p,key),received,mode))AdaptationEvents.saveAndSync(p);
             });
-        });}catch(RejectedExecutionException busy){knowledge.advisor(key,"fallback");serviceStatus="fallback";}
+        });cache.start(key,context);if(answer==local)knowledge.advisor(key,"pending");}
+        catch(RejectedExecutionException busy){knowledge.advisor(key,"fallback");serviceStatus="fallback";}
         return answer;
     }
-    /** Only attack facts: no UUID, player name, chat, position, terrain, file path or secret. */
-    public static JsonObject facts(String key,AdaptationAnalysis.Decision decision,CombatKnowledge.Summary s){
-        JsonObject f=new JsonObject();f.addProperty("version",1);f.addProperty("adaptationKey",key);f.addProperty("ownerType",s.owner());f.addProperty("directType",s.direct());f.addProperty("damageType",s.damage());f.addProperty("negativeEffects",s.effects());f.addProperty("distanceBand",s.range());f.addProperty("observedSequence",s.flow());f.addProperty("bossPhase",s.phase());f.addProperty("localProfile",decision.profile().name());f.addProperty("localConfidence",decision.confidence());f.addProperty("observations",decision.observations());f.addProperty("meanRisk",decision.memory().meanRisk());f.addProperty("peakRisk",decision.memory().peakRisk());f.addProperty("protectionLeaks",s.leaks());JsonArray evidence=new JsonArray();for(var e:AdaptationAnalysis.Evidence.values())if((decision.memory().evidenceMask()&(1L<<e.ordinal()))!=0)evidence.add(e.name());f.add("evidence",evidence);return f;
+    public static void forget(ServerPlayer player) {
+        var cache = CACHE.remove(player);
+        if (cache != null) cache.interrupt();
     }
-    public static void forget(ServerPlayer p){CACHE.remove(p);}
-    private static void stopRequests(){
-        if(pending==null&&CACHE.isEmpty())return;
+
+    private static void stopRequests() {
+        if (CACHE.isEmpty()) return;
         generation++;
+        CACHE.forEach((player, cache) -> {
+            cache.interrupt();
+            cache.cancel(CombatObserver.knowledge(player));
+        });
         CACHE.clear();
-        if(pending!=null)pending.cancel(true);
-        pending=null;
         WORKER.purge();
     }
     public static void reset(){stopRequests();settings=null;RETRIES.clear();REQUESTS.clear();nextRequest=0;serviceStatus="unconfigured";}

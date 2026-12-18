@@ -255,6 +255,28 @@ public final class CommandGameTests {
     }
 
     @GameTest(template="empty",timeoutTicks=40)
+    public static void releaseCommandsKeepAnalyzerReadOnly(GameTestHelper h) {
+        var root=dispatcher(h).getRoot().getChild("adaptation");
+        var expected=Set.of("menu","on","off","reset","status","list","info","why","analyzer","enable","disable","learn","forget");
+        var actual=new HashSet<String>();
+        for(var child:root.getChildren())actual.add(child.getName());
+        check(h,actual.equals(expected),"Unexpected /adaptation commands: "+actual);
+        check(h,root.getChild("analyzer").getChildren().isEmpty(),"Analyzer status should have no control subcommands");
+
+        var sent=new ArrayList<Packet<?>>();var p=player(h,"CmdAnalyzer",sent);
+        var state=AdaptationEvents.state(p);state.setStage(ZOMBIE,2,null);
+        var before=state.snapshots();long revision=state.revision();boolean enabled=state.enabled();
+        check(h,run(h,p.createCommandSourceStack().withPermission(0),"adaptation analyzer")==1,"Analyzer status must be available to players");
+        check(h,said(sent,"command.adaptationwheel.analyzer.cpu")&&said(sent,"command.adaptationwheel.analyzer.gpu"),
+                "Analyzer counters are missing");
+        check(h,sent.stream().anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat
+                && chat.content().getContents() instanceof TranslatableContents text
+                && text.getKey().startsWith("command.adaptationwheel.analyzer.local.")),"Model status is missing");
+        check(h,state.revision()==revision&&state.enabled()==enabled&&state.snapshots().equals(before),"Checking analyzer status changed the wheel");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=40)
     public static void whyExplainsTheDecision(GameTestHelper h) {
         var sent=new ArrayList<Packet<?>>();var p=player(h,"CmdWhy",sent);String key="damage:minecraft:lava";
         run(h,p.createCommandSourceStack(),"adaptation why "+key);

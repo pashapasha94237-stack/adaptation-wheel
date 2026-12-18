@@ -1,5 +1,8 @@
 package ru.pasha.adaptationwheel.server;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -52,6 +55,18 @@ public final class LogWatch {
     public static int suppressed(){return LIMITER.suppressed();}
     public static boolean trimming(){return serverWants||clientWants;}
 
+    /** Keep only a fixed-size digest in the limiter, including for non-parameterized messages. */
+    static String fingerprint(String logger,String level,String text,String cause){
+        try{
+            var digest=MessageDigest.getInstance("SHA-256");
+            for(String part:List.of(logger,level,cause,text)){
+                digest.update(part.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte)0);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        }catch(NoSuchAlgorithmException unavailable){throw new AssertionError(unavailable);}
+    }
+
     private static final class RepeatFilter extends AbstractFilter {
         private Result decide(org.apache.logging.log4j.Logger logger,Level level,String text,Throwable thrown){
             // isErrorEnabled()-style checks arrive without a message: they are not log lines and must
@@ -60,8 +75,7 @@ public final class LogWatch {
             if(level.isMoreSpecificThan(Level.ERROR)){TOTAL.incrementAndGet();ERRORS.add(System.nanoTime());}
             // Fatal lines are never hidden; repeats are trimmed only while someone has the full adaptation.
             if(!trimming()||level.isMoreSpecificThan(Level.FATAL))return Result.NEUTRAL;
-            String body=text==null?"":text.length()>200?text.substring(0,200):text;
-            String key=(logger==null?"":logger.getName())+'|'+level+'|'+body+'|'+(thrown==null?"":thrown.getClass().getName());
+            String key=fingerprint(logger==null?"":logger.getName(),level.name(),text,thrown==null?"":thrown.getClass().getName());
             return LIMITER.allow(key)?Result.NEUTRAL:Result.DENY;
         }
         @Override public Result filter(Logger logger,Level level,Marker marker,String msg,Object... params){

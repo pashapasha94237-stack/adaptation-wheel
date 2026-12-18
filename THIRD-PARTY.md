@@ -1,6 +1,6 @@
-# Licences and integrated components — Adaptation Wheel 4.52.0-preview.15.4
+# Licences and integrated components - Adaptation Wheel 4.52.19
 
-The Adaptation Wheel's own code, data, models, textures, sounds and texts are
+The Adaptation Wheel's own code, data, models, textures and texts are
 released under the **MIT License** (see `LICENSE` in the repository root).
 This file lists everything in the installable JAR that is *not* the wheel's own
 work, with its licence, origin and the exact source that corresponds to it.
@@ -15,10 +15,10 @@ recorded earlier (`DistantHorizons.sqlite` files) stays on disk and can be
 deleted by hand; Distant Horizons can still be installed as a separate mod.
 Adapt Boost's optional Distant Horizons lightmap optimisation only applies then.
 
-## Adapt Boost 1.8.5 (mod ID `pashaboost`, formerly Pasha Boost)
+## Adapt Boost 1.8.7 (mod ID `pashaboost`, formerly Pasha Boost)
 
-- Packaged as `META-INF/jarjar/adapt-boost-1.20.1-forge-1.8.5.jar`.
-- SHA-256: `c35462f232ebe6c19f118a7cc2a67b469d4a94ac619a552a4cfc0fd8a07579d7`.
+- Packaged as `META-INF/jarjar/adapt-boost-1.20.1-forge-1.8.7.jar`.
+- SHA-256: `116e807109b892370b90be02806875ab4c34967f9786eb427425723d882fa8ec`.
 - Licence: **MIT** for Adapt Boost's original code. Two classes derived from
   ModernFix (`CompactGlyphRows`, `UnihexGlyphMixin`) remain **LGPL-3.0-or-later**;
   the FerriteCore-derived memory classes remain **MIT** (copyright malte0811).
@@ -28,12 +28,11 @@ Adapt Boost's optional Distant Horizons lightmap optimisation only applies then.
 - Ideas (no code copied) are credited there to particle_core, Clumps, Dynamic FPS
   (MIT) and to ImmediatelyFast, Embeddium, Sodium, Lithium (LGPL-3.0) and
   MoreCulling (GPL-3.0).
-- Corresponding source: `embedded-src/adapt-boost-1.20.1-forge-1.8.5-sources.zip`
+- Corresponding source: `embedded-src/adapt-boost-1.20.1-forge-1.8.7-sources.zip`
   (Adapt Boost sources, build scripts, third-party licence texts and the full
   ModernFix source archive it derives from).
-- All optimisation stays switched off until the fourth stage of the wheel's
-  «Low FPS» adaptation is earned with an enabled, equipped wheel. It contains no
-  further embedded engines. Replace the JAR in `embedded/` and rebuild the wheel to
+- Adapt Boost contains no further embedded engines.
+  Replace the JAR in `embedded/` and rebuild the wheel to
   use a modified build; keep its version consistent with
   `src/main/resources/META-INF/jarjar/metadata.json` and `mods.toml`.
 
@@ -53,16 +52,29 @@ Adapt Boost's optional Distant Horizons lightmap optimisation only applies then.
 
 - The wheel looks «Malevolent Shrine» and «Infinite Void» are original box
   models made for this mod. Their names reference the *Jujutsu Kaisen* manga and
-  anime by Gege Akutami; no artwork, audio or text of that work, or of the
-  Jujutsu Craft mod, is included.
+  anime by Gege Akutami. The mod does not bundle Jujutsu Craft.
 - Minecraft is a trademark of Mojang AB / Microsoft. This is an unofficial mod
   and is not affiliated with or endorsed by Mojang or Microsoft.
 - Forge is licensed under LGPL-2.1 and is not bundled; the mod is built against
   Forge 1.20.1-47.4.0 and runs on 47.4.0 or newer.
 
+## Local components
+
+The installed Minecraft mod does not include llama.cpp or GGUF files.
+A Windows user can install the official llama.cpp b12855 Vulkan build and
+a compatible Qwen GGUF separately. The corresponding terms apply to those files.
+The mod includes a list of expected checksums for verification.
+
+## Sound in this local build
+
+The three-second wheel cue at `assets/adaptationwheel/sounds/adapted.ogg`
+comes from a supplied recording. The project code license does not grant
+rights to this recording. Confirm redistribution rights and attribution
+or replace it with a cleared cue before distribution.
+
 ## Verifying the bundled components
 
-`package-release.ps1` refuses to package a release if the bundled Adapt Boost
-JAR differs from the hash above, or if any of its licence files is missing. The
-hashes of the released wheel JARs themselves are listed in
-`VALIDATION-<version>.md` and in `dist/adaptation-wheel-1.20.1-<version>-SHA256SUMS.txt`.
+Run `verify-4.52.19.ps1 -Jar <path>` to verify the embedded JAR and corresponding
+source checksums, license files and packaging checks. The four SHA-256 values
+are in `dist/4.52.19/SHA256SUMS.txt`. Provide the corresponding Adapt Boost
+source archive with the release.

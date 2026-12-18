@@ -44,13 +44,9 @@ public final class AdaptationOverlay {
             if(c.age(partialTick)>=ClientWheelState.COMPLETION_TICKS) continue;
             for(var e:state.entries()) if(e.key().equals(c.key()) && e.enabled()) { rows.add(new Row(e,c.stage())); break; }
         }
-        var fps=FpsAdaptation.entry();
-        boolean fpsDone=fps!=null && fps.enabled() && FpsAdaptation.completionAge(partialTick)<ClientWheelState.COMPLETION_TICKS && fps.stage()>0;
-        if(fpsDone) rows.add(new Row(fps,fps.stage()));
         List<WheelEntry> entries=PENDING;
         entries.clear();
         for(var e:state.entries()) if(e.enabled() && e.pending() && !lit(rows,e.key())) entries.add(e);
-        if(fps!=null && fps.enabled() && fps.pending() && !fpsDone) entries.add(fps);
         if(entries.size()>1) entries.sort(Comparator.comparingDouble(e -> remaining(e,state,partialTick)));
         for(var e:entries) rows.add(new Row(e,0));
         if(rows.isEmpty()) return;
@@ -94,8 +90,7 @@ public final class AdaptationOverlay {
         g.drawString(font,shortHint,x+w-6-font.width(shortHint),y+5,FAINT,false);
         for(int i=0;i<rows;i++) {
             var row=all.get(i); var e=row.entry(); int rowY=y+HudLayout.HEADER+i*HudLayout.ROW;
-            boolean isFps=e.key().equals(FpsAdaptation.KEY);
-            int color=isFps?FPS:e.profile().color;
+            int color=e.profile().color;
             if(row.done()>0) {
                 // The stage just reached: lit green for three seconds, with the protection it gives now.
                 g.fill(x+2,rowY-2,x+w,rowY+22,0x2EBDE596);
@@ -108,11 +103,10 @@ public final class AdaptationOverlay {
                 parts(g,font,List.of(part(text[0],GOOD),part(text[1],TEXT)),x+18,rowY+10,w-26);
                 continue;
             }
-            boolean qualifying=isFps && FpsAdaptation.qualifying();
             // Work left at ×1, not real time: a repeat hit leaves the number as it is and makes it run faster.
             float left=work(e,state,partialTick);
-            float progress=Mth.clamp(1-left/(qualifying?100:Math.max(1,e.duration())),0,1);
-            boolean flash=!isFps && e.progressing() && state.hitFlashAge(e.key(),partialTick)<ClientWheelState.HIT_FLASH_TICKS;
+            float progress=Mth.clamp(1-left/Math.max(1,e.duration()),0,1);
+            boolean flash=e.progressing() && state.hitFlashAge(e.key(),partialTick)<ClientWheelState.HIT_FLASH_TICKS;
             if(flash) {
                 // A repeat hit lights the row for a second and a half.
                 g.fill(x+2,rowY-2,x+w,rowY+22,tint(GOLD));
@@ -127,7 +121,7 @@ public final class AdaptationOverlay {
                 nameWidth-=font.width(label)+6;
             }
             g.drawString(font,fit(font,name(e),nameWidth),x+18,rowY,TEXT,false);
-            String[] text=rowText(e,isFps,qualifying,left);
+            String[] text=rowText(e,left);
             // The category shows as the row's colour and icon; the line itself says the stage, which matters more here.
             int timeWidth;
             if(text[2].isEmpty()) {
@@ -167,12 +161,10 @@ public final class AdaptationOverlay {
         return entry.protections().fourth()>0 && !FpsAdaptation.KEY.equals(entry.key());
     }
     /** Stage line, work left and speed of a row, built at most once per client tick. */
-    private static String[] rowText(WheelEntry e,boolean isFps,boolean qualifying,float left) {
+    private static String[] rowText(WheelEntry e,float left) {
         String[] text=ROW_TEXT.get(e.key());
         if(text!=null) return text;
-        Component stage=qualifying?Component.translatable("adaptationwheel.fps.qualifying")
-            : isFps?Component.translatable("adaptationwheel.fps.phase",e.stage()+1)
-            : e.stage()==4?Component.translatable("gui.adaptationwheel.existence")
+        Component stage=e.stage()==4?Component.translatable("gui.adaptationwheel.existence")
             : !showsProtection(e) && MetaMechanic.fromKey(e.key())!=null?Component.translatable("meta.adaptationwheel.progress",e.stage()+1)
             // The protection this stage leads to; the current one was 0% for every first stage.
             : Component.translatable("gui.adaptationwheel.hud.target",e.stage()+1,e.protections().percent(Math.min(4,e.stage()+1)));
@@ -196,12 +188,10 @@ public final class AdaptationOverlay {
     }
     /** Work left in ticks at ×1: the time shown and the progress bar. */
     private static float work(WheelEntry e,ClientWheelState.State state,float partialTick) {
-        if(e.key().equals(FpsAdaptation.KEY)) return FpsAdaptation.qualifying()?(float)FpsAdaptation.qualificationRemainingSeconds()*20:(float)Math.max(0,e.duration()-e.work());
         return state.remaining(e,partialTick);
     }
     /** Real ticks left at the current speed: only the order of the rows. */
     private static float remaining(WheelEntry e,ClientWheelState.State state,float partialTick) {
-        if(e.key().equals(FpsAdaptation.KEY)) return work(e,state,partialTick);
         return state.realRemaining(e,partialTick);
     }
     private static String name(WheelEntry entry) {

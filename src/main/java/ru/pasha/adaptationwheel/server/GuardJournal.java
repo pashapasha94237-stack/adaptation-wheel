@@ -92,6 +92,7 @@ final class GuardJournal {
     }
 
     static void blocked(ServerPlayer player, DamageSource source, Mitigation guard, Event event) {
+        CombatObserver.blocked(player, guard.key(), event);
         if(connected(player)) FRAMES.computeIfAbsent(player,p -> new Frame()).begin(player,source,guard,event,true);
     }
 

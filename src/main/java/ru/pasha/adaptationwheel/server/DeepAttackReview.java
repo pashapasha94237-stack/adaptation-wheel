@@ -116,18 +116,14 @@ final class DeepAttackReview {
         }
     }
 
-    private record LocalModel(String endpoint, String name, int timeout, LocalModelProfile profile) {
+    private record LocalModel(int timeout, LocalModelProfile profile) {
         static LocalModel configured() {
             if (!LearningConfig.neuralEnabled()) return null;
             if (LearningConfig.DEEP_INSTALLED_MODEL.get()) {
                 var profile = InstalledLocalModel.resolve(LearningConfig.DEEP_MODEL_PROFILE.get());
-                if (profile != null) return new LocalModel("", profile.alias, 8, profile);
+                if (profile != null) return new LocalModel(8, profile);
             }
-            if (!NeuralConfig.ONLINE || !NeuralConfig.SPEC.isLoaded() || !NeuralConfig.DEEP_LOCAL.get()) return null;
-            String endpoint = NeuralConfig.DEEP_ENDPOINT.get(), model = NeuralConfig.DEEP_MODEL.get();
-            try { NeuralTransport.localEndpoint(endpoint); }
-            catch (IllegalArgumentException invalid) { return null; }
-            return model.isBlank() ? null : new LocalModel(endpoint, model, NeuralConfig.TIMEOUT.get(), null);
+            return NeuralConfig.localServerEnabled() ? new LocalModel(NeuralConfig.TIMEOUT.get(), null) : null;
         }
     }
 
@@ -242,7 +238,7 @@ final class DeepAttackReview {
             DIRTY.forEach(AdaptationEvents::saveAndSync);
             DIRTY.clear();
         }
-        if (modelSettings != null && (modelSettings.profile() != null || QUESTIONS.hasWork() || !LearningConfig.neuralEnabled())) {
+        if (modelSettings != null) {
             updateModel(enabled() ? LocalModel.configured() : null);
         }
         if (installedModel != null && !QUESTIONS.hasWork() && System.nanoTime() - installedUsedAt >= MODEL_IDLE_NANOS) {
@@ -381,7 +377,7 @@ final class DeepAttackReview {
         var question = new Question(model, direct, candidate);
         QUESTIONS.offer(question, new Subscriber(player, key), answer ->
                 finish(player, key, row, DeepAttackAnalysis.localAdvice(row.fast, candidate, Boolean.TRUE.equals(answer))),
-                System.nanoTime());
+                System.nanoTime(), model.profile() != null);
     }
 
     private static void updateModel(LocalModel model) {
@@ -417,9 +413,11 @@ final class DeepAttackReview {
                 Boolean answer = null;
                 try {
                     var transport = LocalTransport.INSTANCE;
-                    answer = owned != null
-                            ? owned.confirms(transport, question.entityType(), question.candidate(), model.timeout())
-                            : transport.confirms(model.endpoint(), model.name(), question.entityType(), question.candidate(), model.timeout());
+                    if (owned != null) {
+                        answer = owned.confirms(transport, question.entityType(), question.candidate(), model.timeout());
+                    } else if (model.profile() == null && NeuralConfig.localServerEnabled()) {
+                        answer = transport.confirms(question.entityType(), question.candidate(), model.timeout());
+                    }
                 } catch (InterruptedException canceled) {
                     Thread.currentThread().interrupt();
                     return;

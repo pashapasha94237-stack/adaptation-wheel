@@ -4,8 +4,6 @@ import com.google.common.collect.MapMaker;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.particles.ParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,28 +36,34 @@ import net.minecraft.world.phys.Vec3;
 import ru.pasha.adaptationwheel.AdaptationConfig;
 import ru.pasha.adaptationwheel.core.SlashPlane;
 import ru.pasha.adaptationwheel.item.ExterminationSwordItem;
+import ru.pasha.adaptationwheel.net.SwordAbilityNetwork;
+import ru.pasha.adaptationwheel.net.WorldSlashVisualNetwork;
 
 /**
  * Instant server-side cut along a horizontal plane: it passes through walls and hits eligible
- * creatures the plane crosses. The visible tear travels outward over a few ticks; blocks are cut
+ * creatures the plane crosses. The visual is sent once per cast; blocks are cut
  * only when the server option allows it. Infinity bypass exists only inside this attack's damage callback.
  */
 public final class WorldSlash {
     public static final String MODE="AdaptationWorldSlash";
     public static final double LENGTH=64,SPAN=10,THICKNESS=3;
     private static final double FOCUS_DISTANCE=8;
+    private static final String READY_AT="WorldSlashReady";
     public static final int COOLDOWN=45*20;
     /** 150 hearts. */
     public static final float DAMAGE=300;
     private static final int TRAVEL_TICKS=6,MAX_CUT_BLOCKS=4096;
     public static final ResourceKey<DamageType> TYPE=ResourceKey.create(Registries.DAMAGE_TYPE,new ResourceLocation("adaptationwheel","world_slash"));
     private static final ThreadLocal<UUID> ATTACKER=new ThreadLocal<>();
-    private record Aim(ItemStack sword,ResourceKey<Level> dimension,int slot,String unlockSource){}
+    private record Aim(ItemStack sword,ResourceKey<Level> dimension,int slot,String unlockSource,SlashPlane releasePlane){}
     private static final Map<ServerPlayer,Aim> AIMING=new MapMaker().weakKeys().makeMap();
     private record Travel(ServerLevel level,ServerPlayer caster,SlashPlane plane,boolean cutBlocks,int[] cut,int[] tick){}
     private static final List<Travel> TRAVELLING=new ArrayList<>();
-    private static final ParticleOptions TEAR=new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(0.02F,0.0F,0.03F),3.0F);
     private WorldSlash() {}
+
+    public static int remainingCooldown(ServerPlayer player) {
+        return SwordAbilities.remainingCooldown(player,READY_AT,COOLDOWN);
+    }
 
     public static boolean unlocked(ServerPlayer player) {
         return unlockSource(player)!=null;
@@ -104,6 +108,11 @@ public final class WorldSlash {
     public static void beginAim(ServerPlayer player,ItemStack stack) {
         if(player.isUsingItem() || !holdingSword(player,stack) || !selected(stack)
                 || player.getCooldowns().isOnCooldown(stack.getItem()))return;
+        int remaining=remainingCooldown(player);
+        if(remaining>0) {
+            player.displayClientMessage(Component.translatable("message.adaptationwheel.world_slash_recharging",(remaining+19)/20),true);
+            return;
+        }
         String source=unlockSource(player);
         if(source==null) {
             player.displayClientMessage(Component.translatable("message.adaptationwheel.world_slash_locked"),true);
@@ -111,12 +120,24 @@ public final class WorldSlash {
         }
         player.startUsingItem(InteractionHand.MAIN_HAND);
         if(player.isUsingItem()&&player.getUseItem()==stack)
-            AIMING.put(player,new Aim(stack,player.level().dimension(),player.getInventory().selected,source));
+            AIMING.put(player,new Aim(stack,player.level().dimension(),player.getInventory().selected,source,null));
+    }
+
+    /** The input can arrive before the first use-item acknowledgement reaches the client. */
+    public static void releaseInput(ServerPlayer player,int slot,float yaw,float pitch) {
+        Aim aim=AIMING.get(player);
+        if(aim==null||aim.slot()!=slot||!Float.isFinite(yaw)||!Float.isFinite(pitch)
+                ||pitch < -90||pitch > 90||!validAim(player,aim))return;
+        SlashPlane plane=plane(player.getEyePosition(),net.minecraft.util.Mth.wrapDegrees(yaw),pitch);
+        AIMING.put(player,new Aim(aim.sword(),aim.dimension(),slot,aim.unlockSource(),plane));
+        // Preserve Forge's item-stop event and the normal sword release/cleanup callbacks.
+        player.releaseUsingItem();
     }
 
     public static void releaseAim(ServerPlayer player,ItemStack stack) {
         Aim aim=AIMING.remove(player);
-        if(aim!=null&&aim.sword()==stack&&validAim(player,aim))performCast(player,stack,InteractionHand.MAIN_HAND);
+        if(aim!=null&&aim.sword()==stack&&validAim(player,aim))
+            performCast(player,stack,InteractionHand.MAIN_HAND,aim.releasePlane()!=null?aim.releasePlane():plane(player));
     }
 
     public static void stopAim(ServerPlayer player) {
@@ -137,7 +158,7 @@ public final class WorldSlash {
         return player.isUsingItem()&&player.getUsedItemHand()==InteractionHand.MAIN_HAND&&player.getUseItem()==stack
                 &&holdingSword(player,stack)&&player.level().dimension().equals(aim.dimension())
                 &&player.getInventory().selected==aim.slot()&&selected(stack)
-                &&!player.getCooldowns().isOnCooldown(stack.getItem())&&AdaptationEvents.active(player)
+                &&!player.getCooldowns().isOnCooldown(stack.getItem())&&remainingCooldown(player)==0&&AdaptationEvents.active(player)
                 &&(AdaptationEvents.state(player).existenceAdapted(aim.unlockSource())||unlocked(player));
     }
 
@@ -153,14 +174,17 @@ public final class WorldSlash {
             player.displayClientMessage(Component.translatable("message.adaptationwheel.world_slash_locked"),true);
             return;
         }
-        if(player.getCooldowns().isOnCooldown(stack.getItem()))return;
-        performCast(player,stack,hand);
+        if(player.getCooldowns().isOnCooldown(stack.getItem())||remainingCooldown(player)>0)return;
+        performCast(player,stack,hand,plane(player));
     }
 
-    private static void performCast(ServerPlayer player,ItemStack stack,InteractionHand hand) {
-        player.getCooldowns().addCooldown(stack.getItem(),COOLDOWN);
-        var level=player.serverLevel();SlashPlane plane=plane(player);
-        int hit=cut(player,level,plane);
+    private static void performCast(ServerPlayer player,ItemStack stack,InteractionHand hand,SlashPlane plane) {
+        SwordAbilities.cooldown(player,READY_AT,COOLDOWN);
+        SwordAbilityNetwork.syncSlashCooldown(player);
+        var level=player.serverLevel();
+        List<Integer> visualTargets=new ArrayList<>();
+        int hit=cut(player,level,plane,visualTargets);
+        WorldSlashVisualNetwork.play(player,plane,visualTargets);
         boolean blocks=AdaptationConfig.SPEC.isLoaded()&&AdaptationConfig.WORLD_SLASH_CUTS_BLOCKS.get();
         travel(player,plane,blocks);
         level.playSound(null,player.blockPosition(),SoundEvents.PLAYER_ATTACK_SWEEP,SoundSource.PLAYERS,3.0F,0.5F);
@@ -172,6 +196,9 @@ public final class WorldSlash {
     }
     /** Damages every creature the plane crosses, through walls. Returns how many were cut. */
     public static int cut(ServerPlayer player,ServerLevel level,SlashPlane plane){
+        return cut(player,level,plane,null);
+    }
+    private static int cut(ServerPlayer player,ServerLevel level,SlashPlane plane,List<Integer> visualTargets){
         double[] r=plane.bounds();
         Set<LivingEntity> targets=new LinkedHashSet<>();
         for(Entity e:level.getEntities(player,new AABB(r[0],r[1],r[2],r[3],r[4],r[5]),e->e.isAlive()&&!e.isSpectator())){
@@ -198,7 +225,10 @@ public final class WorldSlash {
                 try {
                     boolean damaged=target instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon
                         ?dragon.hurt(dragon.head,source,DAMAGE):target.hurt(source,DAMAGE);
-                    if(damaged)hit++;
+                    if(damaged){
+                        hit++;
+                        if(visualTargets!=null&&visualTargets.size()<WorldSlashVisualNetwork.MAX_TARGETS)visualTargets.add(target.getId());
+                    }
                 } finally { target.setAbsorptionAmount(target.getAbsorptionAmount()+absorption); }
             }
         } finally {
@@ -206,40 +236,28 @@ public final class WorldSlash {
         }
         return hit;
     }
-    /** Starts the visible tear (and, if allowed, the block cut) along the plane. */
+    /** Schedules the permitted block cutting along the plane. */
     public static void travel(ServerPlayer player,SlashPlane plane,boolean cutBlocks){
         TRAVELLING.add(new Travel(player.serverLevel(),player,plane,cutBlocks,new int[1],new int[1]));
     }
-    /** The visible tear runs from the blade to the far end over {@link #TRAVEL_TICKS} ticks. */
+    /** The block cut runs from the blade to the far end over {@link #TRAVEL_TICKS} ticks. */
     @SubscribeEvent public static void travel(TickEvent.ServerTickEvent event){
         if(event.phase!=TickEvent.Phase.END||TRAVELLING.isEmpty())return;
         for(Iterator<Travel> it=TRAVELLING.iterator();it.hasNext();){
             Travel t=it.next();int step=t.tick[0]++;
             if(step>=TRAVEL_TICKS||!t.level.getServer().isRunning()){it.remove();continue;}
             double from=LENGTH*step/TRAVEL_TICKS,to=LENGTH*(step+1)/TRAVEL_TICKS;
-            List<ServerPlayer> viewers=new ArrayList<>();
-            for(ServerPlayer p:t.level.players())if(p.distanceToSqr(t.plane.ox,t.plane.oy,t.plane.oz)<192*192)viewers.add(p);
             ServerPlayer caster=t.caster.isRemoved()?null:t.caster;
-            // Half-block steps keep the cut through blocks continuous; particles use every other step and
-            // nothing is drawn in the first blocks, where particles at the eye would only blind the caster.
+            if(!t.cutBlocks||caster==null||t.cut[0]>=MAX_CUT_BLOCKS)continue;
+            // Keep the original sweep, block budget and half-block samples.
             int row=(int)Math.round(Math.max(1,from)*2);
-            for(double d=row/2.0;d<to;d+=.5,row++){
-                boolean draw=d>=4&&row%2==0;
-                if(!draw&&(!t.cutBlocks||caster==null||t.cut[0]>=MAX_CUT_BLOCKS))continue;
-                int n=0;
-                for(double s=-SPAN;s<=SPAN;s+=.35,n++){
+            for(double d=row/2.0;d<to&&t.cut[0]<MAX_CUT_BLOCKS;d+=.5){
+                for(double s=-SPAN;s<=SPAN&&t.cut[0]<MAX_CUT_BLOCKS;s+=.35){
                     double[] p=t.plane.point(d,s);
                     BlockPos pos=BlockPos.containing(p[0],p[1],p[2]);BlockState state=loadedBlock(t.level,pos);
-                    boolean solid=state!=null&&!state.isAir();
-                    if(solid&&t.cutBlocks&&caster!=null&&t.cut[0]<MAX_CUT_BLOCKS&&cuttable(t.level,pos,state,caster)){
+                    if(state!=null&&!state.isAir()&&cuttable(t.level,pos,state,caster)){
                         t.level.setBlock(pos,Blocks.AIR.defaultBlockState(),3);t.cut[0]++;
                     }
-                    if(!draw)continue;
-                    // The tear itself: a thin black line of dust along the plane, ink here and there, a white sweep at the blade's edges.
-                    send(viewers,TEAR,p,0,0,0,1,0);
-                    if(n%8==0&&d>=8)send(viewers,ParticleTypes.SQUID_INK,p,0,0,0,1,0);
-                    if(Math.abs(s)>SPAN-.5||n%15==0)send(viewers,ParticleTypes.SWEEP_ATTACK,p,0,0,0,1,0);
-                    if(solid&&n%5==0)send(viewers,ParticleTypes.CAMPFIRE_COSY_SMOKE,p,0,1,0,0,.07);
                 }
             }
         }
@@ -261,9 +279,5 @@ public final class WorldSlash {
         if(!level.mayInteract(caster,pos))return false;
         // Claim/protection mods veto block breaking through this event.
         return !MinecraftForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level,pos,state,caster));
-    }
-    /** Forced particles so the whole length is visible, not only the vanilla 32 blocks; count 0 makes (dx,dy,dz)*speed a velocity. */
-    private static void send(List<ServerPlayer> viewers,ParticleOptions type,double[] p,double dx,double dy,double dz,int count,double speed){
-        for(ServerPlayer v:viewers)v.serverLevel().sendParticles(v,type,true,p[0],p[1],p[2],count,dx,dy,dz,speed);
     }
 }

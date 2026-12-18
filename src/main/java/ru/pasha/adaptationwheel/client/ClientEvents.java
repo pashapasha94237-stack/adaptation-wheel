@@ -84,6 +84,7 @@ public final class ClientEvents {
         @SubscribeEvent
         public static void tick(TickEvent.ClientTickEvent event) {
             Minecraft minecraft = Minecraft.getInstance();
+            if (event.phase == TickEvent.Phase.END) LocalModelNotice.tick(minecraft);
             if(event.phase==TickEvent.Phase.END)MetaClient.tick();
             if(event.phase==TickEvent.Phase.END && minecraft.level!=null) {FpsAdaptation.tick();AdaptationScreen.observeJournal();}
             if (event.phase == TickEvent.Phase.END && AdaptationScreen.requiresWheel(minecraft.screen)
@@ -103,6 +104,7 @@ public final class ClientEvents {
 
         @SubscribeEvent
         public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+            LocalModelNotice.logout();
             FpsAdaptation.logout();
             MetaClient.logout();
             ClientWheelState.clear();

@@ -50,7 +50,24 @@ public final class LearnedPatternsTest {
         check(bites.infer(example("damage:minecraft:generic","mod:croc","mod:croc",AdaptationProfile.ENVIRONMENT))==null,"A shared vanilla type says nothing about the creature");
         bites.remember(example("damage:minecraft:generic","mod:croc","mod:croc",AdaptationProfile.MAGIC));check(bites.save().size()==3,"A shared vanilla type teaches nothing either");
         bites.forget(Set.of("damage:mod:bite0"));check(bites.save().size()==2&&bites.infer(example("damage:mod:new","mod:croc","mod:croc",AdaptationProfile.ENVIRONMENT))==null,"What changed is forgotten and stops counting");
+        retainsEvidencePerPhase();
         System.out.println("LearnedPatternsTest: factual learning, ambiguity, identity isolation, persistence, clock preservation, no immunity transfer and bounds passed.");
+    }
+    private static void retainsEvidencePerPhase() {
+        var model = new LearnedPatterns();
+        String owner = "mod:caster";
+        String direct = "mod:orb";
+        for (String phase : List.of("normal", "armored")) {
+            var profile = phase.equals("normal") ? AdaptationProfile.FIRE : AdaptationProfile.COLD;
+            model.remember(new LearnedPatterns.Example("attack:mod:shared", owner, direct, "", phase, profile));
+            model.remember(new LearnedPatterns.Example("attack:mod:second", owner, direct, "", phase, profile));
+        }
+        var reloaded = LearnedPatterns.restore(model.save());
+        var normal = reloaded.infer(new LearnedPatterns.Example("attack:mod:unknown", owner, direct, "", "normal", AdaptationProfile.ENVIRONMENT));
+        var armored = reloaded.infer(new LearnedPatterns.Example("attack:mod:unknown", owner, direct, "", "armored", AdaptationProfile.ENVIRONMENT));
+        check(reloaded.save().size() == 4 && normal != null && normal.profile() == AdaptationProfile.FIRE
+                        && armored != null && armored.profile() == AdaptationProfile.COLD,
+                "The same two attacks in different phases must survive a save and vote only in their own phase");
     }
     private static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
 }

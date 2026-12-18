@@ -21,15 +21,19 @@ public final class NeuralAdvisorTest {
 
     private NeuralAdvisorTest() {
         check(state.applyAnalysis(KEY, WEAK), "Could not prepare local decision");
+        cache.start(KEY, requested);
         knowledge.advisor(KEY, "pending");
     }
 
     public static void run() {
         unchangedContext();
+        failedAdviceStaysLocal();
         changedContext("phase:2", "far");
         changedContext("phase:1", "near");
         protectedDecision(local(85, "registry.magic"));
         protectedDecision(local(50, "species.main"));
+        protectedDecision(local(79, "learned.research"));
+        protectedDecision(local(76, "learned.observation"));
     }
 
     private static void unchangedContext() {
@@ -45,6 +49,18 @@ public final class NeuralAdvisorTest {
                 "Matching cache entry should reuse advice and preserve local observations");
     }
 
+    private static void failedAdviceStaysLocal() {
+        var test = new NeuralAdvisorTest();
+        var before = test.state.snapshot(KEY);
+        check(test.cache.complete(KEY, test.requested, test.knowledge, test.state, MEMORY, REPLY, "fallback"),
+                "Gateway failure must close the matching request");
+        check(!test.cache.isWaiting(KEY, test.requested)
+                        && test.knowledge.summary(KEY).advisor().equals("fallback")
+                        && test.cache.lookup(KEY, test.requested, WEAK) == WEAK
+                        && before.equals(test.state.snapshot(KEY)),
+                "Failed advice must not alter or cache an answer");
+    }
+
     private static void changedContext(String phase, String range) {
         var cached = new NeuralAdvisorTest();
         check(cached.complete(), "Expected cached fixture");
@@ -56,8 +72,9 @@ public final class NeuralAdvisorTest {
         var before = queued.state.snapshot(KEY);
         queued.describe(phase, range);
         check(!queued.complete(), "Stale queued reply for " + changed);
-        check(before.equals(queued.state.snapshot(KEY)) && queued.knowledge.summary(KEY).advisor().equals("pending"),
-                "Stale reply changed the current row or advisor status");
+        check(before.equals(queued.state.snapshot(KEY)) && queued.knowledge.summary(KEY).advisor().equals("local")
+                        && !queued.cache.isWaiting(KEY, queued.requested),
+                "Stale reply must release its waiting state without touching the current decision");
         check(queued.cache.lookup(KEY, queued.requested, WEAK) == WEAK, "Stale reply entered the cache");
     }
 

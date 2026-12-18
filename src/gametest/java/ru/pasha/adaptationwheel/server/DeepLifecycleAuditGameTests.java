@@ -262,21 +262,12 @@ public final class DeepLifecycleAuditGameTests {
 
     private static void offline(GameTestHelper h, LearningMode mode, boolean deep, Runnable test) {
         h.assertTrue(LearningConfig.SPEC.isLoaded(), "The learning server config must be loaded");
-        boolean share = LearningConfig.SHARE_ACROSS_WORLDS.get();
-        boolean neural = LearningConfig.NEURAL_ENABLED.get();
-        boolean review = LearningConfig.DEEP_REVIEW.get();
-        var defaultMode = LearningConfig.DEFAULT_MODE.get();
-        try {
+        try (var config = new LearningGameTestConfig()) {
             LearningConfig.SHARE_ACROSS_WORLDS.set(false);
             LearningConfig.NEURAL_ENABLED.set(false);
             LearningConfig.DEEP_REVIEW.set(deep);
             LearningConfig.DEFAULT_MODE.set(mode);
             test.run();
-        } finally {
-            LearningConfig.DEFAULT_MODE.set(defaultMode);
-            LearningConfig.DEEP_REVIEW.set(review);
-            LearningConfig.NEURAL_ENABLED.set(neural);
-            LearningConfig.SHARE_ACROSS_WORLDS.set(share);
         }
     }
 

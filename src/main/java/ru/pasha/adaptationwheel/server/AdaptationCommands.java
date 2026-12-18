@@ -134,7 +134,8 @@ public final class AdaptationCommands {
         Component message=Component.translatable(enabled ? "message.adaptationwheel.enabled" : "message.adaptationwheel.disabled");
         for (ServerPlayer player:players) {
             AdaptationEvents.state(player).setEnabled(enabled);
-            AdaptationEvents.discardQueuedDamage(player); AdaptationEvents.saveAndSync(player);
+            if (!enabled) AdaptationEvents.discardQueuedDamage(player);
+            AdaptationEvents.saveAndSync(player);
         }
         tell(source,players,message);
         return players.size();
@@ -167,7 +168,7 @@ public final class AdaptationCommands {
         if (state.snapshots().isEmpty()) source.sendSuccess(() -> Component.translatable("command.adaptationwheel.none"),false);
         for (AdaptationState.Snapshot entry : state.snapshots())
             source.sendSuccess(() -> Component.translatable("gui.adaptationwheel.detail",
-                DamageCategories.displayName(entry.key()),entry.reduction(),entry.remaining()/20,
+                DamageCategories.displayName(entry.key()),AdaptationEvents.active(player) && entry.enabled() ? entry.reduction() : 0,entry.remaining()/20,
                 String.format(java.util.Locale.ROOT,"%.2f",entry.speed()+state.experiencePercent(entry.key())/100.0)),false);
         return Math.max(1,state.snapshots().size());
     }
@@ -281,7 +282,8 @@ public final class AdaptationCommands {
         ServerPlayer player=source.getPlayerOrException();
         var entry=resolve(known(player),text);
         AdaptationEvents.state(player).setCategoryEnabled(entry.key(),enabled,entry.profile());
-        AdaptationEvents.discardQueuedDamage(player); AdaptationEvents.saveAndSync(player);
+        if (!enabled) AdaptationEvents.discardQueuedDamage(player,entry.key());
+        AdaptationEvents.saveAndSync(player);
         source.sendSuccess(() -> Component.translatable(enabled?"command.adaptationwheel.switched.on":"command.adaptationwheel.switched.off",DamageCategories.displayName(entry.key())),false);
         return 1;
     }
@@ -293,7 +295,7 @@ public final class AdaptationCommands {
         for (ServerPlayer player:players) {
             int before=AdaptationEvents.state(player).setStage(key,stage,entry.profile());
             if (stage>before) AdaptationEvents.stageGiven(player,key);
-            AdaptationEvents.discardQueuedDamage(player); AdaptationEvents.saveAndSync(player);
+            AdaptationEvents.discardQueuedDamage(player,key); AdaptationEvents.saveAndSync(player);
         }
         Component name=DamageCategories.displayName(key);
         if (players.size()==1) source.sendSuccess(() -> Component.translatable("command.adaptationwheel.learn.one",players.iterator().next().getDisplayName(),name,stage),true);
@@ -304,7 +306,7 @@ public final class AdaptationCommands {
         var entry=resolve(known(players.iterator().next()),text);String key=entry.key();
         int forgotten=0;
         for (ServerPlayer player:players) if (AdaptationEvents.state(player).forget(key)) {
-            forgotten++; AdaptationEvents.discardQueuedDamage(player); AdaptationEvents.saveAndSync(player);
+            forgotten++; AdaptationEvents.discardQueuedDamage(player,key); AdaptationEvents.saveAndSync(player);
         }
         if (forgotten==0) throw NOT_LEARNED.create(DamageCategories.displayName(key));
         int count=forgotten;Component name=DamageCategories.displayName(key);

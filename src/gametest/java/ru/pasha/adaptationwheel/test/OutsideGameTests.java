@@ -7,6 +7,10 @@ import net.minecraft.gametest.framework.*;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.network.Connection;
+import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -18,6 +22,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.gametest.*;
 import ru.pasha.adaptationwheel.AdaptationWheel;
+import ru.pasha.adaptationwheel.MetaConfig;
 import ru.pasha.adaptationwheel.core.*;
 import ru.pasha.adaptationwheel.server.*;
 
@@ -142,16 +147,56 @@ public final class OutsideGameTests {
         var zombie=EntityType.ZOMBIE.create(h.getLevel());zombie.setPos(x,y,z);zombie.setNoAi(true);h.getLevel().addFreshEntity(zombie);return zombie;
     }
     @GameTest(template="empty",timeoutTicks=60)
-    public static void outsideEventsReachEachWearerOnce(GameTestHelper h) {
-        var p=player(h);AtomicInteger shown=new AtomicInteger();
-        OutsideServer.post(MetaMechanic.RENAME,stage->{shown.incrementAndGet();return List.of(Component.literal("renamed"));});
+    public static void clientSignalsRequireRemoteConsent(GameTestHelper h) {
+        check(h,!MetaConfig.SHARE_CLIENT_SIGNALS.getDefault(),"Sharing client signals must default to off");
+        for(var m:List.of(MetaMechanic.BATTERY,MetaMechanic.MEMORY,MetaMechanic.LOGS,MetaMechanic.CONFIG,MetaMechanic.NOISE)){
+            check(h,!MetaConfig.allowClientReport(m,false,false),"Remote report without consent: "+m);
+            check(h,MetaConfig.allowClientReport(m,false,true),"Remote opt-in failed: "+m);
+            check(h,MetaConfig.allowClientReport(m,true,false),"Local adaptation requires consent: "+m);
+        }
+        check(h,MetaConfig.allowClientReport(MetaMechanic.COOLDOWN,false,false),"Item-use reports were blocked");
+        h.succeed();
+    }
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void outsideEventsReachEachWearerOnce(GameTestHelper h) throws ReflectiveOperationException {
+        // Session events outlive their first recipient. Restore them before another fixture ticks.
+        var field=OutsideServer.class.getDeclaredField("EVENTS");
+        field.setAccessible(true);
+        verifyPrivateEvents(h,(Map<?,?>)field.get(null));
+        h.succeed();
+    }
+    private static <K,V> void verifyPrivateEvents(GameTestHelper h,Map<K,V> events){
+        var saved=new HashMap<>(events);
+        try{verifyRemoteDelivery(h);}
+        finally{events.clear();events.putAll(saved);}
+    }
+    private static void verifyRemoteDelivery(GameTestHelper h){
+        var p=player(h);
+        var sent=new ArrayList<Component>();
+        p.connection=new ServerGamePacketListenerImpl(h.getLevel().getServer(),new Connection(PacketFlow.SERVERBOUND),p){
+            @Override public void send(Packet<?> packet){capture(packet);}
+            @Override public void send(Packet<?> packet,PacketSendListener listener){capture(packet);}
+            private void capture(Packet<?> packet){
+                if(packet instanceof ClientboundSystemChatPacket chat&&!chat.overlay())sent.add(chat.content());
+            }
+        };
+        var details=new AtomicInteger();
+        var events=List.of(MetaMechanic.RENAME,MetaMechanic.CRASH,MetaMechanic.CONFIG);
+        for(var m:events)OutsideServer.post(m,stage->{
+            details.incrementAndGet();
+            return List.of(Component.literal("private-world crash-reports/private.txt"));
+        });
         for(int i=0;i<60;i++)tick(p);
-        check(h,shown.get()==1,"An outside event was shown "+shown.get()+" times");
-        check(h,AdaptationEvents.state(p).pending().containsKey(MetaMechanic.RENAME.key),"An outside event did not start adaptation");
+        check(h,details.get()==0,"A network recipient triggered host-only text generation");
+        for(var m:events){
+            long notices=sent.stream().flatMap(c->c.getSiblings().stream()).filter(c->
+                    c.getContents() instanceof TranslatableContents text&&text.getKey().equals(m.nameKey())&&text.getArgs().length==0).count();
+            check(h,notices==1,"Expected one generic notification for "+m+", got "+notices);
+            check(h,AdaptationEvents.state(p).pending().containsKey(m.key),"No progress for "+m);
+        }
         var bare=player(h);bare.setItemSlot(EquipmentSlot.HEAD,ItemStack.EMPTY);
         for(int i=0;i<40;i++)tick(bare);
-        check(h,shown.get()==1&&!AdaptationEvents.state(bare).pending().containsKey(MetaMechanic.RENAME.key),"An event reached a player without the wheel");
-        h.succeed();
+        for(var m:events)check(h,!AdaptationEvents.state(bare).pending().containsKey(m.key),"An event reached a player without the wheel");
     }
     private static void learn(ServerPlayer p,MetaMechanic m,int stage){
         AdaptationEvents.state(p).hit(m.key,false,AdaptationProfile.ENVIRONMENT);

@@ -6,7 +6,7 @@ plugins {
 group = 'ru.pasha.adaptationwheel'
 def onlineAnalysis = providers.gradleProperty('neuralOnline').map { it.toBoolean() }.getOrElse(false)
 def pretrainedKnowledge = providers.gradleProperty('pretrainedKnowledge').map { it.toBoolean() }.getOrElse(true)
-version = '4.52.4'
+version = '4.52.19'
 
 def buildVariant = (pretrainedKnowledge ? 'trained' : 'untrained') + (onlineAnalysis ? '-online' : '')
 base.archivesName = 'adaptation-wheel-1.20.1'
@@ -74,7 +74,7 @@ processResources {
         // Each jar entry of metadata.json is one line, so dropping those lines keeps valid JSON.
         filesMatching('META-INF/jarjar/metadata.json') { filter { line -> line.contains('"path"') ? null : line } }
     } else {
-        from('embedded') { include 'adapt-boost-1.20.1-forge-1.8.5.jar'; into 'META-INF/jarjar' }
+        from('embedded') { include 'adapt-boost-1.20.1-forge-1.8.7.jar'; into 'META-INF/jarjar' }
     }
     from('THIRD-PARTY.md') { into 'META-INF' }
     from('LICENSE') { into 'META-INF' }
@@ -83,14 +83,14 @@ processResources {
 jar {
     archiveClassifier = buildVariant
     exclude { entry -> entry.path.startsWith('META-INF/jarjar/') && entry.name.endsWith('.jar')
-            && entry.name != 'adapt-boost-1.20.1-forge-1.8.5.jar' }
+            && entry.name != 'adapt-boost-1.20.1-forge-1.8.7.jar' }
     manifest.attributes('Implementation-Title': 'Adaptation Wheel', 'Implementation-Version': project.version)
     finalizedBy 'reobfJar'
 }
 
 tasks.named('jar') {
     doFirst {
-        if (!file('embedded/adapt-boost-1.20.1-forge-1.8.5.jar').isFile()) {
+        if (!file('embedded/adapt-boost-1.20.1-forge-1.8.7.jar').isFile()) {
             throw new GradleException('The integrated optimization component is missing from embedded/.')
         }
     }

@@ -5,6 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.Holder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -14,7 +16,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraftforge.event.TagsUpdatedEvent;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -26,27 +27,14 @@ public final class WorldStudy {
     private static final long PLAYER_BUDGET=1_000_000L,GLOBAL_BUDGET=2_000_000L;
     private static final AdaptationProfile[] PROFILES=AdaptationProfile.values();
     private static final AtomicInteger GENERATION=new AtomicInteger(1);
-    private static final Map<ServerPlayer,Cursor> CURSORS=new WeakHashMap<>();
     private static final Map<MinecraftServer,Budget> BUDGETS=new WeakHashMap<>();
     private static final class Budget {int tick=-1;long spentNanos;}
-    private static final class Cursor {
-        final int generation,total;
-        final Iterator<Holder.Reference<DamageType>> damage;
-        final Iterator<MobEffect> effects;
-        int inspected;
-        Cursor(ServerPlayer p){
-            generation=GENERATION.get();var registry=p.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE);
-            damage=registry.holders().iterator();effects=ForgeRegistries.MOB_EFFECTS.getValues().iterator();
-            total=registry.size()+ForgeRegistries.MOB_EFFECTS.getValues().size();
-        }
-        boolean finished(){return inspected>=total||!damage.hasNext()&&!effects.hasNext();}
-    }
     private WorldStudy(){}
-    public static int inspected(ServerPlayer p){var c=CURSORS.get(p);return c==null||c.generation!=GENERATION.get()?0:c.inspected;}
-    public static int total(ServerPlayer p){var c=CURSORS.get(p);return c==null||c.generation!=GENERATION.get()?p.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).size()+ForgeRegistries.MOB_EFFECTS.getValues().size():c.total;}
-    public static boolean complete(ServerPlayer p){var c=CURSORS.get(p);return c!=null&&c.generation==GENERATION.get()&&c.finished();}
+    public static int inspected(ServerPlayer p){return LearningController.inspected(p);}
+    public static int total(ServerPlayer p){return LearningController.total(p);}
+    public static boolean complete(ServerPlayer p){return inspected(p)==total(p);}
     public static int registryRevision(ServerPlayer p){return GENERATION.get();}
-    public static void invalidate(ServerPlayer p){CURSORS.remove(p);}
+    public static void invalidate(ServerPlayer p){LearningController.restartStudy(p);}
 
     @SubscribeEvent public static void playerTick(TickEvent.PlayerTickEvent event){
         if(event.phase!=TickEvent.Phase.END||!(event.player instanceof ServerPlayer p)||p.tickCount%20!=0
@@ -56,23 +44,29 @@ public final class WorldStudy {
         if(budget.spentNanos>=GLOBAL_BUDGET)return;
         long start=System.nanoTime();
         try{
-            var cursor=CURSORS.get(p);
-            if(cursor==null||cursor.generation!=GENERATION.get()){
-                cursor=new Cursor(p);CURSORS.put(p,cursor);
-                LearningController.worldRevision(p,cursor.generation);
-            }
-            int steps=LearningConfig.SPEC.isLoaded()?LearningConfig.STUDY_PER_SECOND.get():8;
-            for(int n=0;n<steps&&!cursor.finished();n++){
+            int steps=LearningConfig.definitionsPerSecond();
+            for(int n=0;n<steps;n++){
                 long elapsed=System.nanoTime()-start;
                 if(elapsed>=PLAYER_BUDGET||budget.spentNanos+elapsed>=GLOBAL_BUDGET)break;
-                if(cursor.damage.hasNext())damage(p,cursor.damage.next());else if(cursor.effects.hasNext())effect(p,cursor.effects.next());
-                cursor.inspected++;
+                if(!LearningController.inspectNextDefinition(p))break;
             }
             // After the initial study, native exposure metadata needs only an occasional refresh.
             // Read at most two already-loaded blocks; do not include other mods' tick work in our budget.
             long elapsed=System.nanoTime()-start;
-            if((!cursor.finished()||p.tickCount%100==0)&&elapsed<PLAYER_BUDGET&&budget.spentNanos+elapsed<GLOBAL_BUDGET)environment(p);
+            if((!complete(p)||p.tickCount%100==0)&&elapsed<PLAYER_BUDGET&&budget.spentNanos+elapsed<GLOBAL_BUDGET)environment(p);
         }finally{budget.spentNanos+=Math.max(0,System.nanoTime()-start);}
+    }
+    static void inspect(ServerPlayer p,String key){
+        // Both registry prefixes ("damage:" and "effect:") have length seven.
+        var id=ResourceLocation.tryParse(key.substring(7));
+        if(id==null)return;
+        if(key.startsWith("damage:")){
+            var registry=p.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE);
+            damage(p,registry.getHolderOrThrow(ResourceKey.create(Registries.DAMAGE_TYPE,id)));
+        }else{
+            var value=ForgeRegistries.MOB_EFFECTS.getValue(id);
+            if(value!=null)effect(p,value);
+        }
     }
     private static void learn(ServerPlayer p,String key,AdaptationProfile profile,int confidence,String source){
         LearningController.learnFact(p,new ResearchMemory.Fact(key,profile,confidence,source));
@@ -127,6 +121,5 @@ public final class WorldStudy {
     @SubscribeEvent public static void tagsUpdated(TagsUpdatedEvent event){
         if(event.getUpdateCause()==TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD)GENERATION.incrementAndGet();
     }
-    @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof ServerPlayer p)CURSORS.remove(p);}
-    @SubscribeEvent public static void stopped(ServerStoppedEvent event){CURSORS.clear();BUDGETS.clear();GENERATION.incrementAndGet();}
+    @SubscribeEvent public static void stopped(ServerStoppedEvent event){BUDGETS.clear();GENERATION.incrementAndGet();}
 }

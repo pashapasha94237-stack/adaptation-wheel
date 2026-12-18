@@ -5,7 +5,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import net.minecraft.world.effect.*;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraftforge.event.entity.living.MobEffectEvent;
 import net.minecraftforge.eventbus.api.*;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
@@ -13,6 +15,8 @@ import java.util.*;
 
 public final class NegativeEffects {
     private static final Set<ServerPlayer> INTERNAL=Collections.newSetFromMap(new IdentityHashMap<>());
+    private record ProjectileDose(LivingEntity target, MobEffectInstance dose, Projectile projectile) {}
+    private static final ThreadLocal<ProjectileDose> PROJECTILE_DOSE = new ThreadLocal<>();
     private static final Map<ServerPlayer,Set<MobEffect>> SHORTEN=new WeakHashMap<>();
     private static final Map<ServerPlayer,VisionLease> OWN_VISION=new WeakHashMap<>();
     private static final String VISION_SAVE="adaptationwheelVision";
@@ -66,11 +70,60 @@ public final class NegativeEffects {
                 lease.advance(p);lease.remember(event.getEffectInstance());saveVision(p,lease);
             }
         }
-        if(harmful(effect) && effect!=MobEffects.HARM && AdaptationEvents.active(p)) {
-            if(T2SCompatibility.effectAdded(p,event) || JujutsuCompatibility.effectAdded(p,event)) return;
-            AdaptationEvents.recordExposure(p,key(effect),false);
-            SHORTEN.computeIfAbsent(p,ignored -> new HashSet<>()).add(effect);
+    }
+
+    public enum Application { INITIAL, STRONGER, LONGER }
+
+    /** Capture the active dose before vanilla updates it in place. Cosmetic changes are not a new dose. */
+    public static Application refreshKind(MobEffectInstance old,MobEffectInstance incoming) {
+        if(incoming.getAmplifier()>old.getAmplifier()) return Application.STRONGER;
+        if(incoming.getAmplifier()==old.getAmplifier() && !old.isInfiniteDuration()
+                && (incoming.isInfiniteDuration() || incoming.getDuration()>old.getDuration())) return Application.LONGER;
+        return null;
+    }
+
+    /** Preserve Forge's original effect source while identifying the actual vanilla carrier to the observer. */
+    public static boolean addProjectileEffect(LivingEntity target, MobEffectInstance dose, Entity source, Projectile projectile) {
+        if (!(target instanceof ServerPlayer)) return target.addEffect(dose, source);
+        ProjectileDose previous = PROJECTILE_DOSE.get();
+        PROJECTILE_DOSE.set(new ProjectileDose(target, dose, projectile));
+        try {
+            return target.addEffect(dose, source);
+        } finally {
+            if (previous == null) PROJECTILE_DOSE.remove();
+            else PROJECTILE_DOSE.set(previous);
         }
+    }
+
+    public static void afterInitial(LivingEntity entity, MobEffectInstance incoming, Entity source) {
+        if (entity instanceof ServerPlayer p && p.getEffect(incoming.getEffect()) == incoming)
+            accepted(p, incoming, source, Application.INITIAL);
+    }
+
+    /** Called with the actual return value of the native (possibly overridden) merge. */
+    public static void afterRefresh(boolean accepted, Application kind, LivingEntity entity, MobEffectInstance incoming, Entity source) {
+        if (!accepted || kind == null || !(entity instanceof ServerPlayer p)) return;
+        var active = p.getEffect(incoming.getEffect());
+        if (active == null || active.getAmplifier() != incoming.getAmplifier()) return;
+        if (kind == Application.LONGER && !active.isInfiniteDuration()
+                && (incoming.isInfiniteDuration() || active.getDuration() < incoming.getDuration())) return;
+        accepted(p, incoming, source, kind);
+    }
+
+    private static void accepted(ServerPlayer p, MobEffectInstance incoming, Entity source, Application kind) {
+        if (INTERNAL.contains(p) || !(incoming.isInfiniteDuration() || incoming.getDuration() > 0)) return;
+        var dose = PROJECTILE_DOSE.get();
+        Entity direct = dose != null && dose.target() == p && dose.dose() == incoming ? dose.projectile() : source;
+        CombatObserver.acceptedEffect(p, incoming.getEffect(), direct);
+        observeApplication(p, incoming.getEffect(), kind);
+    }
+
+    private static void observeApplication(ServerPlayer p,MobEffect effect,Application kind) {
+        if(!harmful(effect) || effect==MobEffects.HARM || !AdaptationEvents.active(p)) return;
+        if(T2SCompatibility.effectAdded(p,effect,kind==Application.STRONGER)
+                || kind==Application.LONGER && JujutsuCompatibility.ownEffect(effect)) return;
+        AdaptationEvents.recordExposure(p,key(effect),false);
+        SHORTEN.computeIfAbsent(p,ignored -> new HashSet<>()).add(effect);
     }
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void removed(MobEffectEvent.Remove event) {

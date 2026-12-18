@@ -20,7 +20,8 @@ public enum MetaMechanic {
     MURKY("murky_water"), LAVA_SIGHT("lava_sight"), UNSEEN("unseen_foes"), BATTERY("laptop_battery"),
     // 4.30: travel.
     RIPTIDE("dry_riptide"), ENDER_EYE("shattered_eye"),
-    VOID_FALL("void_fall"), KEEP_ITEMS("keep_items");
+    VOID_FALL("void_fall"), KEEP_ITEMS("keep_items"),
+    MINING_LUCK("mining_luck"), FISHING_LUCK("fishing_luck");
     public static final StageDurations TIMES=StageDurations.seconds(20,50,80,110,140);
     public static final StageProtections NO_DAMAGE=new StageProtections(0,0,0,0);
     public final String id,key;

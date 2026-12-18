@@ -8,7 +8,9 @@ import net.minecraft.world.Container;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.CraftingContainer;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameRules;
 import net.minecraftforge.common.ForgeHooks;
@@ -45,14 +47,25 @@ public final class DeathAdaptations {
             retain(retained, carried, NO_SLOT);
             menu.setCarried(ItemStack.EMPTY);
         }
-        var crafting = player.inventoryMenu.getCraftSlots();
-        int beforeCrafting = retained.size();
-        retainSlots(crafting, retained, keepAll, false);
-        // The crafting result is a preview and must be recalculated from the remaining inputs.
-        if (retained.size() != beforeCrafting) player.inventoryMenu.slotsChanged(crafting);
+        retainCrafting(player.inventoryMenu, player.inventoryMenu.getCraftSlots(), retained, keepAll);
+        if (menu instanceof CraftingMenu table) {
+            // Only the workbench's transient inputs belong to the player. Never take its recipe preview or storage slots.
+            for (var slot : table.slots) {
+                if (slot.container instanceof CraftingContainer grid) {
+                    retainCrafting(table, grid, retained, keepAll);
+                    break;
+                }
+            }
+        }
         if (!retained.isEmpty()) data.put(RETAINED, retained);
         AdaptationEvents.confirmDeath(player);
         return false;
+    }
+
+    private static void retainCrafting(AbstractContainerMenu menu, CraftingContainer grid, ListTag retained, boolean keepAll) {
+        int before = retained.size();
+        retainSlots(grid, retained, keepAll, false);
+        if (retained.size() != before) menu.slotsChanged(grid);
     }
 
     private static boolean shouldKeep(ItemStack stack, boolean keepAll) {
@@ -96,54 +109,36 @@ public final class DeathAdaptations {
         if (!data.contains(RETAINED, Tag.TAG_LIST)) return;
         ListTag retained = data.getList(RETAINED, Tag.TAG_COMPOUND);
         var inventory = player.getInventory();
+        // Claim available original slots before the first displaced stack is allowed to use a free slot.
         for (int index = 0; index < retained.size();) {
-            CompoundTag entry = retained.getCompound(index);
-            // A missing item can become readable again when its mod comes back. Loading may mutate the tag.
-            ItemStack stack = ItemStack.of(entry.copy());
-            if (stack.isEmpty()) {
-                index++;
-                continue;
-            }
+            var entry = retained.getCompound(index);
             int slot = entry.getInt("Slot");
             if (slot >= 0 && slot < inventory.getContainerSize() && inventory.getItem(slot).isEmpty()) {
-                inventory.setItem(slot, stack);
-            } else {
-                int before = stack.getCount();
-                if (player.getAbilities().instabuild) addWithoutDiscarding(inventory, stack);
-                else inventory.add(stack);
+                var stack = ItemStack.of(entry.copy());
                 if (!stack.isEmpty()) {
-                    if (stack.getCount() != before) StackLimits.putCount(entry, "Count", stack.getCount());
-                    index++;
+                    inventory.setItem(slot, stack);
+                    retained.remove(index);
                     continue;
                 }
             }
-            retained.remove(index);
+            index++;
+        }
+        for (int index = 0; index < retained.size();) {
+            var entry = retained.getCompound(index);
+            // Loading may mutate the tag. Keep unresolved mod items byte-for-byte for a later retry.
+            var stack = ItemStack.of(entry.copy());
+            if (!stack.isEmpty()) {
+                int before = stack.getCount();
+                InventoryPressure.addWithoutDiscarding(inventory, stack);
+                if (stack.isEmpty()) {
+                    retained.remove(index);
+                    continue;
+                }
+                if (stack.getCount() != before) StackLimits.putCount(entry, "Count", stack.getCount());
+            }
+            index++;
         }
         inventory.setChanged();
         if (retained.isEmpty()) data.remove(RETAINED);
-    }
-
-    /** Inventory.add discards the leftover stack when instabuild is enabled. */
-    private static void addWithoutDiscarding(Inventory inventory, ItemStack stack) {
-        while (!stack.isEmpty()) {
-            int slot = inventory.getSlotWithRemainingSpace(stack);
-            if (slot < 0) slot = inventory.getFreeSlot();
-            if (slot < 0) return;
-
-            ItemStack existing = inventory.getItem(slot);
-            ItemStack limitStack = existing.isEmpty() ? stack : existing;
-            int limit = Math.min(StackLimits.item(limitStack, inventory), StackLimits.container(inventory));
-            int moved = Math.min(stack.getCount(), limit - existing.getCount());
-            if (moved <= 0) return;
-            if (existing.isEmpty()) {
-                ItemStack placed = stack.split(moved);
-                placed.setPopTime(5);
-                inventory.setItem(slot, placed);
-            } else {
-                existing.grow(moved);
-                existing.setPopTime(5);
-                stack.shrink(moved);
-            }
-        }
     }
 }

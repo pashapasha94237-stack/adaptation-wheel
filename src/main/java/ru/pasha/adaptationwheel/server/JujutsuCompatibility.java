@@ -169,12 +169,9 @@ public final class JujutsuCompatibility {
         return false;
     }
     /** Existing generic harmful-effect handling, with refresh deduplication for this mod. */
-    public static boolean effectAdded(ServerPlayer p,MobEffectEvent.Added event){
-        ResourceLocation id=BuiltInRegistries.MOB_EFFECT.getKey(event.getEffectInstance().getEffect());
-        if(id==null||!MOD.equals(id.getNamespace()))return false;
-        var old=event.getOldEffectInstance();
-        
-        return old!=null&&event.getEffectInstance().getAmplifier()<=old.getAmplifier();
+    static boolean ownEffect(MobEffect effect){
+        ResourceLocation id=BuiltInRegistries.MOB_EFFECT.getKey(effect);
+        return id!=null && MOD.equals(id.getNamespace());
     }
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void projection(MobEffectEvent.Applicable event){

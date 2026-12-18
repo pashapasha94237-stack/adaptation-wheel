@@ -4,10 +4,15 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
+import ru.pasha.adaptationwheel.AdaptationWheel;
+import ru.pasha.adaptationwheel.server.WorldSlash;
 import ru.pasha.adaptationwheel.server.SwordAbilities;
 import ru.pasha.adaptationwheel.server.SwordAbilities.Ability;
 import ru.pasha.adaptationwheel.server.SwordAbilities.Status;
@@ -16,10 +21,14 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /** The client can select or activate an ability. The server supplies all unlock and combat state. */
+@Mod.EventBusSubscriber(modid = AdaptationWheel.MOD_ID)
 public final class SwordAbilityNetwork {
     public enum Request {
         STATUS, CLEAR, ECHO, ACTIVATE
     }
+
+    private record ReleaseSlash(int slot, float yaw, float pitch) {}
+    private record SlashCooldown(long readyAt) {}
 
     private static final Map<ServerPlayer, Long> LAST_ACTIVATION = new WeakHashMap<>();
     private static final Map<ServerPlayer, Long> LAST_STATUS = new WeakHashMap<>();
@@ -28,7 +37,7 @@ public final class SwordAbilityNetwork {
 
     private SwordAbilityNetwork() {}
 
-    /** Uses firstId for C2S and firstId + 1 for S2C on the wheel channel. */
+    /** Uses four consecutive IDs for ability requests, status, slash release and its cooldown. */
     public static void register(SimpleChannel wheelChannel, int firstId) {
         channel = wheelChannel;
         wheelChannel.messageBuilder(Request.class, firstId, NetworkDirection.PLAY_TO_SERVER)
@@ -46,6 +55,51 @@ public final class SwordAbilityNetwork {
                     DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> ClientReceiver.status(status));
                     context.get().setPacketHandled(true);
                 }).add();
+        wheelChannel.messageBuilder(ReleaseSlash.class, firstId + 2, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((release, buffer) -> buffer.writeByte(release.slot()).writeFloat(release.yaw()).writeFloat(release.pitch()))
+                .decoder(buffer -> new ReleaseSlash(buffer.readUnsignedByte(), buffer.readFloat(), buffer.readFloat()))
+                .consumerMainThread((release, context) -> {
+                    ServerPlayer player = context.get().getSender();
+                    if (player != null) WorldSlash.releaseInput(player, release.slot(), release.yaw(), release.pitch());
+                    context.get().setPacketHandled(true);
+                }).add();
+        wheelChannel.messageBuilder(SlashCooldown.class, firstId + 3, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((cooldown, buffer) -> buffer.writeVarLong(cooldown.readyAt()))
+                .decoder(buffer -> new SlashCooldown(buffer.readVarLong()))
+                .consumerMainThread((cooldown, context) -> {
+                    Connection connection = context.get().getNetworkManager();
+                    DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> ClientReceiver.cooldown(connection, cooldown));
+                    context.get().setPacketHandled(true);
+                }).add();
+    }
+
+    public static void syncSlashCooldown(ServerPlayer player) {
+        int remaining = WorldSlash.remainingCooldown(player);
+        if (remaining <= 0 || channel == null || player.connection == null) return;
+        Connection connection = player.connection.connection;
+        if (connection == null || !connection.isConnected()) return;
+        if (!connection.isMemoryConnection() && !channel.isRemotePresent(connection)) return;
+        long readyAt = player.serverLevel().getGameTime() + remaining;
+        channel.send(PacketDistributor.PLAYER.with(() -> player), new SlashCooldown(readyAt));
+    }
+
+    @SubscribeEvent
+    public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) syncSlashCooldown(player);
+    }
+
+    @SubscribeEvent
+    public static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) syncSlashCooldown(player);
+    }
+
+    @SubscribeEvent
+    public static void onRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) syncSlashCooldown(player);
+    }
+
+    public static void releaseSlash(int slot, float yaw, float pitch) {
+        channel.sendToServer(new ReleaseSlash(slot, yaw, pitch));
     }
 
     public static boolean request(Connection connection, Request request) {
@@ -87,6 +141,10 @@ public final class SwordAbilityNetwork {
     }
 
     private static final class ClientReceiver {
+        static void cooldown(Connection connection, SlashCooldown cooldown) {
+            ru.pasha.adaptationwheel.client.WorldSlashCooldownOverlay.receive(connection, cooldown.readyAt());
+        }
+
         static void status(Status status) {
             ru.pasha.adaptationwheel.client.SwordAbilityScreen.receive(status);
         }

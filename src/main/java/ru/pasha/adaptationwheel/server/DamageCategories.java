@@ -21,6 +21,7 @@ import net.minecraft.world.entity.projectile.ThrownPotion;
 import ru.pasha.adaptationwheel.core.AbilityEntities;
 import ru.pasha.adaptationwheel.core.AdaptationAnalysis;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
+import ru.pasha.adaptationwheel.core.CreateHazards;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +30,11 @@ import java.util.Set;
 
 /** Local registry/tag/name analysis. No model, external requests or generated rules. */
 public final class DamageCategories {
+    private static final ResourceLocation MUTANT_ARROW = new ResourceLocation("mutantmonsters","mutant_arrow");
+    // A drink uses an ordinary indirect-magic source with the player in both entity slots.
+    // Keep the specific instance so unrelated self-damage with identical attribution stays independent.
+    private static final java.util.Map<DamageSource,Boolean> CONSUMED_HARM =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private static final Set<String> BASIC_MELEE=Set.of("minecraft:mob_attack", "minecraft:mob_attack_no_aggro", "minecraft:player_attack");
     private static final String ARROWS = "damage:minecraft:arrow";
     private static final Set<String> SHARED_DAMAGE = Set.of(
@@ -55,6 +61,8 @@ public final class DamageCategories {
     /** The victim is never its own attacker: a blast of one's own TNT teaches the blast, not "player". */
     public static List<Exposure> analyze(DamageSource source,LivingEntity victim) {
         if (source==null || excluded(source.typeHolder())) return List.of();
+        Exposure create = createExposure(source);
+        if (create != null) return List.of(create);
         String primary=from(source,victim);
         if (primary==null) return List.of();
         primary=exposureKey(primary,source);
@@ -98,10 +106,18 @@ public final class DamageCategories {
                     "damage:atmospheric:barrel_cactus", "damage:neapolitan:beanstalk_thorns",
                     "damage:twilightforest:thorns", "damage:undergarden:blisterberry_bush"
                     -> "damage:minecraft:cactus";
-            case "damage:spartanweaponry:armor_piercing_bolt", "damage:mutantmonsters:mutant_arrow" -> ARROWS;
+            case "damage:spartanweaponry:armor_piercing_bolt", "damage:mutantmonsters:mutant_arrow",
+                    "attack:mutantmonsters:dynamic_projectile/mutant_arrow" -> ARROWS;
             case "damage:minecraft:bad_respawn_point" -> "damage:minecraft:explosion";
-            default -> key;
+            default -> CreateHazards.canonicalKey(key);
         };
+    }
+
+    static Exposure createExposure(DamageSource source) {
+        var type = source.typeHolder().unwrapKey().orElse(null);
+        if (type == null || !type.location().getNamespace().equals("create") || excluded(source.typeHolder())) return null;
+        String key = "damage:" + type.location();
+        return CreateHazards.isNative(key) ? new Exposure(sharedDamageKey(key), profile(source), false) : null;
     }
 
     static boolean sharedDamageFamily(String key) {
@@ -110,16 +126,42 @@ public final class DamageCategories {
 
     /** A mapped mod damage type can override its fallback projectile or block identity. */
     static boolean usesSharedDamage(DamageSource source) {
+        // Mutant Monsters 8.0.8 also inherits AbstractArrow's vanilla arrow impact.
+        if (source.is(DamageTypes.ARROW) && source.getDirectEntity() instanceof Projectile shot
+                && MUTANT_ARROW.equals(BuiltInRegistries.ENTITY_TYPE.getKey(shot.getType()))) return true;
         var type = source.typeHolder().unwrapKey().orElse(null);
         if (type == null || type.location().getNamespace().equals("minecraft")) return false;
         var key = "damage:" + type.location();
         return !sharedDamageKey(key).equals(key);
     }
 
-    /** Indirect magic is a potion only when a potion delivered it; a guardian's beam and evoker fangs share the type. */
+    /** Called at the native instant effect's indirectMagic factory, before the unchanged hurt invocation. */
+    public static void markConsumedHarm(DamageSource source,MobEffect effect,LivingEntity victim) {
+        if (effect==MobEffects.HARM && victim instanceof net.minecraft.server.level.ServerPlayer
+                && source.getEntity()==victim && source.getDirectEntity()==victim) CONSUMED_HARM.put(source,true);
+    }
+
+    /** Keeps the fang's origin on this hit without changing the vanilla type or adding an attacker or position. */
+    public static DamageSource markOwnerlessFang(DamageSource source) {
+        return new OwnerlessFangDamage(source);
+    }
+
+    static boolean isOwnerlessFang(DamageSource source) {
+        return source instanceof OwnerlessFangDamage;
+    }
+
+    private static final class OwnerlessFangDamage extends DamageSource {
+        private OwnerlessFangDamage(DamageSource source) {
+            super(source.typeHolder());
+        }
+    }
+
+    /** A guardian's beam and evoker fangs also use indirect magic. */
     private static String exposureKey(String key,DamageSource source) {
-        boolean potion=source.getDirectEntity() instanceof ThrownPotion || source.getDirectEntity() instanceof AreaEffectCloud;
-        return potion && key.equals("damage:minecraft:indirect_magic") ? "effect:minecraft:instant_damage" : canonicalKey(key);
+        if (key.equals("damage:minecraft:indirect_magic") && (source.getDirectEntity() instanceof ThrownPotion
+                || source.getDirectEntity() instanceof AreaEffectCloud || CONSUMED_HARM.containsKey(source)))
+            return "effect:minecraft:instant_damage";
+        return canonicalKey(key);
     }
 
     private static AdaptationProfile exposureProfile(String key,DamageSource source) {
@@ -140,6 +182,7 @@ public final class DamageCategories {
 
     public static String from(DamageSource source,LivingEntity victim) {
         if (source==null || excluded(source.typeHolder())) return null;
+        if (isOwnerlessFang(source)) return "damage:minecraft:indirect_magic";
         if (source.getEntity() instanceof LivingEntity attacker && attacker!=victim) {
             return forEntity(attacker);
         }
@@ -264,6 +307,7 @@ public final class DamageCategories {
     public static String translationKey(String category) {
         var meta=ru.pasha.adaptationwheel.core.MetaMechanic.fromKey(category);if(meta!=null)return meta.nameKey();
         if (category==null) return "";
+        if (CreateHazards.AIRFLOW.equals(category)) return "condition.adaptationwheel.create_airflow";
         if(category.equals("condition:toughasnails:thirst"))return "condition.adaptationwheel.native_thirst";
         if(category.equals("condition:sanitydim:insanity"))return "condition.adaptationwheel.native_insanity";
         if(category.equals("condition:mekanism:radiation"))return "condition.adaptationwheel.native_radiation";

@@ -3,7 +3,6 @@ package ru.pasha.adaptationwheel;
 import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.ForgeConfigSpec;
-import ru.pasha.adaptationwheel.analysis.NeuralTransport;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -76,8 +75,6 @@ public final class WheelSettings {
                 } else if (type instanceof List<?>) {
                     parsed = text.lines().map(String::trim).filter(line -> !line.isEmpty()).toList();
                 }
-                if (value == NeuralConfig.ENDPOINT && !text.isBlank()) NeuralTransport.endpoint(text);
-                if (value == NeuralConfig.DEEP_ENDPOINT) NeuralTransport.localEndpoint(text);
                 return parsed != null && spec.test(parsed) ? parsed : null;
             } catch (IllegalArgumentException invalid) {
                 return null;
@@ -137,7 +134,7 @@ public final class WheelSettings {
         edits.forEach(WheelSettings::set);
         scope.spec.save();
         if (scope == Scope.RULES) AdaptationConfig.apply();
-        if (scope == Scope.LEARNING) ru.pasha.adaptationwheel.server.NeuralAdvisor.refreshSettings();
+        if (scope == Scope.LEARNING || scope == Scope.ONLINE) ru.pasha.adaptationwheel.server.NeuralAdvisor.refreshSettings();
     }
 
     @SuppressWarnings("unchecked")

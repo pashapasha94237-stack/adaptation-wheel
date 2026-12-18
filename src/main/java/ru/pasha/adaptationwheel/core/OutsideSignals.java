@@ -82,8 +82,11 @@ public final class OutsideSignals {
         private double x,y,z;private float yaw,pitch;private long since=-1;
         public long update(double x,double y,double z,float yaw,float pitch,long tick){
             boolean moved=since<0||Math.abs(x-this.x)>.05||Math.abs(y-this.y)>.05||Math.abs(z-this.z)>.05||Math.abs(yaw-this.yaw)>.5F||Math.abs(pitch-this.pitch)>.5F;
-            this.x=x;this.y=y;this.z=z;this.yaw=yaw;this.pitch=pitch;
-            if(moved)since=tick;
+            // Measure drift from the last activity, so small turns or steps add up across samples.
+            if(moved){
+                this.x=x;this.y=y;this.z=z;this.yaw=yaw;this.pitch=pitch;
+                since=tick;
+            }
             return tick-since;
         }
     }

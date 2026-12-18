@@ -1,12 +1,13 @@
 package ru.pasha.adaptationwheel.server;
 
-import net.minecraft.core.NonNullList;
-import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.ContainerHelper;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import ru.pasha.adaptationwheel.AdaptationWheel;
 import ru.pasha.adaptationwheel.StackLimits;
 import ru.pasha.adaptationwheel.core.MetaMechanic;
 
@@ -15,7 +16,7 @@ import ru.pasha.adaptationwheel.core.MetaMechanic;
  * own inventory (see StackLimits), so merging then frees every duplicate slot.
  */
 public final class InventoryPressure {
-    /** Where 4.13–4.19 kept the nine-slot pocket: in the NBT of the physical wheel. */
+    /** Where 4.13-4.19 kept the nine-slot pocket: in the NBT of the physical wheel. */
     static final String POCKET = "AdaptationPocket";
     private InventoryPressure(){}
 
@@ -34,27 +35,70 @@ public final class InventoryPressure {
         }
         if(moved>0){inv.setChanged();p.inventoryMenu.broadcastChanges();}return moved;
     }
-    public static int occupied(Player p){int count=0;for(int i=0;i<36;i++)if(!p.getInventory().getItem(i).isEmpty())count++;return count;}
+    /** Inventory.add discards the leftover stack when instabuild is enabled. */
+    static void addWithoutDiscarding(Inventory inventory, ItemStack stack) {
+        if (!inventory.player.getAbilities().instabuild) {
+            inventory.add(stack);
+            return;
+        }
+        while (!stack.isEmpty()) {
+            int slot = inventory.getSlotWithRemainingSpace(stack);
+            if (slot < 0) slot = inventory.getFreeSlot();
+            if (slot < 0) return;
 
-    /**
-     * The pocket was replaced by unlimited stacks. A wheel that still carries pocket items gives them back the first
-     * time it is in the player's inventory (worn or not); what does not fit is dropped at the player's feet.
-     */
-    public static int returnPocket(ServerPlayer p){
-        var inv=p.getInventory();int returned=0;boolean dropped=false;
-        for(int i=0;i<inv.getContainerSize();i++){
-            ItemStack wheel=inv.getItem(i);
-            if(wheel.isEmpty()||!wheel.hasTag()||!wheel.getTag().contains(POCKET,Tag.TAG_COMPOUND))continue;
-            NonNullList<ItemStack> saved=NonNullList.withSize(9,ItemStack.EMPTY);
-            ContainerHelper.loadAllItems(wheel.getTag().getCompound(POCKET),saved);
-            wheel.removeTagKey(POCKET);
-            for(ItemStack item:saved){
-                if(item.isEmpty())continue;returned+=item.getCount();
-                inv.add(item);
-                if(!item.isEmpty()){p.drop(item,false);dropped=true;}
+            ItemStack existing = inventory.getItem(slot);
+            ItemStack limitStack = existing.isEmpty() ? stack : existing;
+            int limit = Math.min(StackLimits.item(limitStack, inventory), StackLimits.container(inventory));
+            int moved = Math.min(stack.getCount(), limit - existing.getCount());
+            if (moved <= 0) return;
+            if (existing.isEmpty()) {
+                ItemStack placed = stack.split(moved);
+                placed.setPopTime(5);
+                inventory.setItem(slot, placed);
+            } else {
+                existing.grow(moved);
+                existing.setPopTime(5);
+                stack.shrink(moved);
             }
         }
-        if(returned>0)p.displayClientMessage(Component.translatable(dropped?"meta.adaptationwheel.pocket.returned_dropped":"meta.adaptationwheel.pocket.returned",returned),false);
+    }
+
+    public static int occupied(Player p){int count=0;for(int i=0;i<36;i++)if(!p.getInventory().getItem(i).isEmpty())count++;return count;}
+
+    /** The wheel itself owns the remainder, including while it is retained across death. */
+    public static int returnPocket(ServerPlayer p) {
+        var inv = p.getInventory();
+        int returned = 0;
+        boolean changed = false;
+        for (int slot = 0; slot < inv.getContainerSize(); slot++) {
+            ItemStack wheel = inv.getItem(slot);
+            if (!wheel.is(AdaptationWheel.WHEEL.get())) continue;
+            var tag = wheel.getTag();
+            if (tag == null || !(tag.get(POCKET) instanceof CompoundTag pocket)
+                    || !(pocket.get("Items") instanceof ListTag records)) continue;
+
+            // Visit each record at most once per pass. A blocked stack must not block a later merge.
+            for (var it = records.iterator(); it.hasNext();) {
+                if (!(it.next() instanceof CompoundTag record)) continue;
+                // Loading can mutate NBT. Keep the original slot, capabilities and unknown item IDs intact.
+                var item = ItemStack.of(record.copy());
+                if (item.isEmpty()) continue;
+                int before = item.getCount();
+                addWithoutDiscarding(inv, item);
+                int moved = before - item.getCount();
+                if (moved <= 0) continue;
+                returned += moved;
+                changed = true;
+                if (item.isEmpty()) it.remove();
+                else StackLimits.putCount(record, "Count", item.getCount());
+            }
+            if (records.isEmpty()) {
+                wheel.removeTagKey(POCKET);
+                changed = true;
+            }
+        }
+        if (changed) inv.setChanged();
+        if (returned > 0) p.displayClientMessage(Component.translatable("meta.adaptationwheel.pocket.returned", returned), false);
         return returned;
     }
 }

@@ -40,10 +40,10 @@ import java.util.Set;
 
 /**
  * The Malevolent Shrine's cuts on the world around every player this client sees wearing it (design
- * malevolent-shrine-2026-11-01 rev 3): about four times a second a volley of 2–3 bent blades lands crossed on the first
+ * malevolent-shrine-2026-11-01 rev 3): about four times a second a volley of 2-3 bent blades lands crossed on the first
  * block face along a ray from the shrine within 10 blocks, with a glint and chips of the block, each stopping at the
  * edge of its face and leaving a smouldering scar; mobs, animals and other players in range get a blade across the body,
- * about half the time a second one over it, with red drops, every 0.5–1.1 s. Twice as many while the wheel adapts to a
+ * about half the time a second one over it, with red drops, every 0.5-1.1 s. Twice as many while the wheel adapts to a
  * boss's existence. The wearer gets no cut. Picture only, on this client only: nothing touches blocks, entities, the
  * server or the network. Client config {@code shrineCuts} turns it off.
  */
@@ -197,7 +197,7 @@ public final class ShrineCuts {
         if (CUTS.size() > MAX_CUTS) CUTS.subList(0, CUTS.size() - MAX_CUTS).clear();
     }
 
-    /** A volley from the shrine lands on the first block face on its way: 2–3 cuts crossing there, lying flat on it. */
+    /** A volley from the shrine lands on the first block face on its way: 2-3 cuts crossing there, lying flat on it. */
     private static void volley(Player player, Vec3 centre, double born) {
         double[] d = ShrineCutPlan.ray(RANDOM.nextDouble(), RANDOM.nextDouble());
         Vec3 end = centre.add(d[0] * ShrineCutPlan.RANGE, d[1] * ShrineCutPlan.RANGE, d[2] * ShrineCutPlan.RANGE);

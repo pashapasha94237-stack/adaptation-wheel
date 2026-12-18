@@ -42,7 +42,7 @@ public final class AdaptationWheel {
         net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.SERVER,LearningConfig.SPEC,"adaptationwheel-learning-server.toml");
         net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.CLIENT,MetaConfig.CLIENT,"adaptationwheel-utility-client.toml");
         net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.CLIENT,WheelSkinConfig.SPEC,"adaptationwheel-appearance-client.toml");
-        if(NeuralConfig.ONLINE)net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.COMMON,NeuralConfig.SPEC,"adaptationwheel-neural-common.toml");
+        if(NeuralConfig.ONLINE)net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.COMMON,NeuralConfig.SPEC,NeuralConfig.FILE_NAME);
         net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
                 () -> () -> ru.pasha.adaptationwheel.client.ClientEvents.registerConfigScreen());
         modBus.addListener(AdaptationConfig::changed);
@@ -82,6 +82,8 @@ public final class AdaptationWheel {
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.ItemAdaptations.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.MobAdaptations.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.SenseAdaptations.class);
+        MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.LuckAdaptations.class);
+        MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.InvisibleTrails.class);
         MinecraftForge.EVENT_BUS.register(ru.pasha.adaptationwheel.server.TravelAdaptations.class);
     }
 }

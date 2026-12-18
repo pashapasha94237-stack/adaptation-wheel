@@ -47,7 +47,7 @@ public final class SwordAbilities {
         boolean echoArmed;
         LivingEntity primary;
         float primaryHealth;
-        float executionDamage;
+        float confirmedDamage;
         LivingDamageEvent damage;
         LivingDeathEvent wardenDeath;
         DamageSource echoSource;
@@ -113,7 +113,7 @@ public final class SwordAbilities {
         Combat combat = COMBAT.get(player);
         if (combat == null || !combat.echoArmed || combat.damage != null) return;
         combat.primary = null;
-        combat.executionDamage = -1;
+        combat.confirmedDamage = 0;
         if (!holdsSword(player) || !AdaptationEvents.active(player) || player.getAttackStrengthScale(.5F) < 1) return;
         if (target instanceof EnderDragonPart part) combat.primary = part.parentMob;
         else if (target instanceof LivingEntity living) combat.primary = living;
@@ -141,7 +141,7 @@ public final class SwordAbilities {
                 * ExterminationSwordEvents.familiarityMultiplier(player, target);
         boolean accepted = hurt.getAsBoolean();
         if (accepted) {
-            combat.executionDamage = Math.max(0, Math.min(ordinaryDamage, combat.primaryHealth - target.getHealth()));
+            combat.confirmedDamage = Math.max(0, Math.min(ordinaryDamage, combat.primaryHealth - target.getHealth()));
             combat.primary = null;
         } else {
             combat.damage = null;
@@ -154,7 +154,17 @@ public final class SwordAbilities {
         Combat combat = COMBAT.get(player);
         if (combat != null && combat.echoArmed && combat.damage == null && event.getEntity() == combat.primary
                 && Float.isFinite(event.getAmount()) && event.getAmount() > 0) {
+            combat.primaryHealth = event.getEntity().getHealth();
             combat.damage = event;
+        }
+    }
+
+    /** Vanilla calls the held sword after the accepted melee hit, before control returns to the caller. */
+    public static void afterMeleeHit(ServerPlayer player, LivingEntity target) {
+        Combat combat = COMBAT.get(player);
+        if (combat != null && combat.primary == target && combat.damage != null) {
+            combat.confirmedDamage = Math.max(0, combat.primaryHealth - target.getHealth());
+            combat.primary = null;
         }
     }
 
@@ -195,8 +205,7 @@ public final class SwordAbilities {
     private static float confirmedEchoDamage(Combat combat, LivingDamageEvent hit, ServerPlayer player) {
         if (hit == null || hit.isCanceled() || hit.getEntity().level() != player.level() || !Float.isFinite(hit.getAmount()))
             return 0;
-        float lost = combat.executionDamage >= 0 ? combat.executionDamage : combat.primaryHealth - hit.getEntity().getHealth();
-        return Math.min(lost, hit.getAmount());
+        return Math.min(combat.confirmedDamage, hit.getAmount());
     }
 
     static boolean isEcho(ServerPlayer player, DamageSource source) {
@@ -248,13 +257,17 @@ public final class SwordAbilities {
         return target instanceof Enemy || target instanceof Mob mob && MobAdaptations.targets(mob, player);
     }
 
-    private static boolean ready(ServerPlayer player, String key, int duration) {
+    static int remainingCooldown(ServerPlayer player, String key, int duration) {
         long remaining = saved(player).getLong(key) - now(player);
-        return remaining <= 0 || remaining > duration || notice(player, "cooldown", "Sword ability recharges in %s s",
-                (remaining + 19) / 20);
+        return remaining > 0 && remaining <= duration ? (int) remaining : 0;
     }
 
-    private static void cooldown(ServerPlayer player, String key, int duration) {
+    private static boolean ready(ServerPlayer player, String key, int duration) {
+        long remaining = remainingCooldown(player, key, duration);
+        return remaining == 0 || notice(player, "cooldown", "Sword ability recharges in %s s", (remaining + 19) / 20);
+    }
+
+    static void cooldown(ServerPlayer player, String key, int duration) {
         writable(player).putLong(key, now(player) + duration);
     }
 

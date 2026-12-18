@@ -8,8 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import net.minecraft.nbt.*;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
@@ -32,17 +32,17 @@ public final class LearningController {
     private static final Map<ServerPlayer,Context> MODELS=new MapMaker().weakKeys().makeMap();
     private record Definitions(int revision,String fingerprint,Map<String,String> rows){}
     private static final Map<MinecraftServer,Definitions> DEFINITIONS=new WeakHashMap<>();
-    private static final ConcurrentMap<Path,Archive> PENDING=new ConcurrentHashMap<>();
-    private static final AtomicBoolean WRITING=new AtomicBoolean();
-    private static final ExecutorService IO=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"AdaptationLearningIO");t.setDaemon(true);return t;});
     private record SeedPack(int schema,List<ResearchMemory.Fact> facts){}
-    private record Archive(int schema,List<ResearchMemory.Fact> facts,List<ResearchMemory.Sample> samples,
-                           List<ResearchMemory.Context> metadata,String fingerprint,Map<String,String> definitions){}
     private static final class Context {
         ResearchMemory model;boolean dirty,archiveDirty;long checkpoint=Long.MIN_VALUE/2;int worldRevision=-1;
         long observedTick=Long.MIN_VALUE;final Set<ResearchMemory.Context> observedThisTick=new HashSet<>();
-        String fingerprint="";Map<String,String> definitions;final Set<ResearchMemory.Context> metadata=new HashSet<>();CompletableFuture<Archive> loading;
+        String fingerprint="";Map<String,String> definitions;final Set<ResearchMemory.Context> metadata=new HashSet<>();
+        CompletableFuture<List<LearningArchive.Snapshot>> loading;
+        boolean archiveKnown;
+        // Null means study has never started for this flavor, so every current definition is pending.
+        LinkedHashSet<String> pendingStudy;
         Context(ResearchMemory model){this.model=model;}
+        int inspected(){return pendingStudy==null?0:definitions.size()-pendingStudy.size();}
     }
     public record Status(LearningMode mode,boolean pretrained,int seedFacts,int learnedFacts,int observations,
                          int contradictions,int inspected,int total,boolean scanning){}
@@ -56,7 +56,6 @@ public final class LearningController {
     public static void setMode(ServerPlayer p,LearningMode mode){
         if(mode==null||!LearningConfig.playersMayChoose())return;
         CompoundTag root=root(p);root.putString("Mode",mode.name());
-        if(mode.researches())WorldStudy.invalidate(p);
         LearningNetwork.sendStatus(p);
     }
     private static CompoundTag root(ServerPlayer p){
@@ -68,21 +67,25 @@ public final class LearningController {
             var saved=root(p).getCompound(FLAVOR);
             c=new Context(saved.getInt("Schema")==SCHEMA?readNbt(saved):new ResearchMemory());
             c.fingerprint=saved.getString("Fingerprint");c.definitions=readDefinitions(saved);c.metadata.addAll(readMetadata(saved));
+            if(saved.getInt("Schema")==SCHEMA&&c.definitions!=null&&saved.contains("PendingStudy",Tag.TAG_LIST)){
+                c.pendingStudy=new LinkedHashSet<>();
+                for(var row:saved.getList("PendingStudy",Tag.TAG_STRING))c.pendingStudy.add(row.getAsString());
+                c.pendingStudy.retainAll(c.definitions.keySet());
+            }
             for(var fact:SEEDS)c.model.learnFact(fact);
             MODELS.put(p,c);
-            if(share()){Path path=archivePath(p);c.loading=CompletableFuture.supplyAsync(()->readArchive(path),IO);}
+            if(share())c.loading=LearningArchive.load(archivePath(p));
         }
         int revision=WorldStudy.registryRevision(p);
         if(c.worldRevision!=revision)invalidateWorldFacts(p,c,revision);
         if(c.loading!=null&&c.loading.isDone()){
-            Archive archive;try{archive=c.loading.join();}catch(CompletionException ignored){archive=null;}c.loading=null;
-            if(archive!=null){
-                var imported=ResearchMemory.restore(archive.facts(),archive.samples());var metadata=archive.metadata()==null?List.<ResearchMemory.Context>of():archive.metadata();
-                var changed=c.fingerprint.equals(archive.fingerprint())
-                        ?Set.<String>of():changed(archive.definitions(),c.definitions);
-                imported=withoutStaleDefinitions(imported,new HashSet<>(metadata),changed);
-                if(changed!=null)for(var row:metadata)if(!changed.contains(row.key()))c.metadata.add(row);
-                c.model=ResearchMemory.merge(c.model,imported);c.dirty=c.archiveDirty=true;
+            List<LearningArchive.Snapshot> snapshots;
+            try{snapshots=c.loading.join();}catch(CompletionException ignored){snapshots=null;}
+            c.loading=null;
+            c.archiveKnown=snapshots!=null;
+            if(snapshots!=null&&!snapshots.isEmpty()){
+                importArchive(c,snapshots);
+                c.dirty=c.archiveDirty=true;
             }
         }
         return c;
@@ -101,30 +104,56 @@ public final class LearningController {
         Context c=MODELS.get(p);if(c==null){context(p);c=MODELS.get(p);}
         if(c.worldRevision!=revision)invalidateWorldFacts(p,c,revision);
     }
+    static boolean inspectNextDefinition(ServerPlayer p){
+        Context c=context(p);
+        if(c.pendingStudy==null)c.pendingStudy=new LinkedHashSet<>(c.definitions.keySet());
+        var next=c.pendingStudy.iterator();
+        if(!next.hasNext())return false;
+        WorldStudy.inspect(p,next.next());
+        next.remove();
+        c.dirty=true; // Even a benign effect with no fact counts as inspected.
+        return true;
+    }
+    static void restartStudy(ServerPlayer p){Context c=context(p);c.pendingStudy=null;c.dirty=true;}
+    static int inspected(ServerPlayer p){return context(p).inspected();}
+    static int total(ServerPlayer p){return context(p).definitions.size();}
     private static boolean dependsOnDefinitions(String source){return source.startsWith("world:")||source.startsWith("registry:")||source.startsWith("live:registry.")||source.equals("live:compat.known");}
     static boolean definitionBacked(String reason){return reason.startsWith("registry.")||reason.equals("compat.known");}
     /** Keys whose definition differs, each also under its canonical name. Null: there is nothing to compare with, so all of it counts as changed. */
-    public static Set<String> changed(Map<String,String> old,Map<String,String> now){
+    public static Set<String> changed(Map<String,String> old,Map<String,String> now){return withCanonicalKeys(changedRows(old,now));}
+    private static Set<String> changedRows(Map<String,String> old,Map<String,String> now){
         if(old==null||now==null||now.isEmpty())return null;
         var keys=new HashSet<String>();
-        old.forEach((key,row)->{if(!row.equals(now.get(key)))keys.add(key);});
-        now.forEach((key,row)->{if(!old.containsKey(key))keys.add(key);});
-        for(String key:List.copyOf(keys))keys.add(DamageCategories.canonicalKey(key));
+        old.forEach((key,row)->{if(key!=null&&(row==null||!row.equals(now.get(key))))keys.add(key);});
+        now.forEach((key,row)->{if(key!=null&&!old.containsKey(key))keys.add(key);});
         return keys;
     }
-    private static boolean stale(ResearchMemory.Fact fact,Set<String> changed){
+    private static Set<String> withCanonicalKeys(Set<String> rows){
+        if(rows==null||rows.isEmpty())return rows;
+        var keys=new HashSet<>(rows);
+        for(String key:rows)keys.add(DamageCategories.canonicalKey(key));
+        return keys;
+    }
+    private static boolean stale(ResearchMemory.Fact fact,Set<String> changed,Set<String> rows){
         // Saves from before 4.43 also carry "harmful effect" as a fact, which hid the prepared element of that effect.
         if(changed==null)return dependsOnDefinitions(fact.source())||fact.source().equals("live:native.harmful_effect");
         if(!dependsOnDefinitions(fact.source()))return false;
+        // The precise registry definition outweighs invalidation of the shared protection key.
+        if(!fact.definition().isEmpty())return rows.contains(fact.definition());
+        if(fact.source().startsWith("world:"))return rows.contains(fact.key());
         // A legacy alias has no source definition, even when its saved fingerprint is current.
-        if(fact.definition().isEmpty()&&(fact.key().startsWith("attack:")||fact.key().startsWith("mob:")))return true;
-        return changed.contains(fact.key())||changed.contains(fact.definition());
+        if(fact.key().startsWith("attack:")||fact.key().startsWith("mob:"))return true;
+        return changed.contains(fact.key());
     }
     public static ResearchMemory withoutStaleDefinitions(ResearchMemory model,Set<ResearchMemory.Context> metadata,Set<String> changed){
+        return withoutStaleDefinitions(model,metadata,changed,changed);
+    }
+    private static ResearchMemory withoutStaleDefinitions(ResearchMemory model,Set<ResearchMemory.Context> metadata,
+                                                          Set<String> changed,Set<String> rows){
         var staleKeys=new HashSet<String>();
         var facts=new ArrayList<ResearchMemory.Fact>();
         for(var fact:model.facts()){
-            if(stale(fact,changed))staleKeys.add(fact.key());
+            if(stale(fact,changed,rows))staleKeys.add(fact.key());
             else facts.add(fact);
         }
         if(staleKeys.isEmpty()&&(metadata.isEmpty()||changed!=null&&changed.isEmpty()))return model;
@@ -132,12 +161,46 @@ public final class LearningController {
                 ?new ResearchMemory.Sample(s.context(),s.profile(),s.observations(),0,s.contradictions(),s.meanRaw(),s.meanActual(),s.meanFraction()):s).toList();
         return ResearchMemory.restore(facts,samples);
     }
+    private static void importArchive(Context c,List<LearningArchive.Snapshot> snapshots){
+        var currentKeys=new HashSet<String>();
+        for(String key:c.definitions.keySet())currentKeys.add(DamageCategories.canonicalKey(key));
+        for(var snapshot:snapshots){
+            var old=snapshot.scope().definitions();
+            var changed=withCanonicalKeys(changedRows(old,c.definitions));
+            var facts=snapshot.facts().stream().filter(f->compatible(f,old,c.definitions,changed)).toList();
+            var samples=new ArrayList<ResearchMemory.Sample>();
+            for(var sample:snapshot.samples()){
+                var identity=sample.context();
+                if(snapshot.metadata().contains(identity)){
+                    if(changed==null||changed.contains(identity.key())||!currentKeys.contains(identity.key()))continue;
+                    c.metadata.add(identity);
+                }
+                samples.add(sample);
+            }
+            // Incompatible samples stay in their registry snapshot. Even untrusted
+            // measurements from them would become B's history if imported here.
+            c.model=ResearchMemory.merge(c.model,ResearchMemory.restore(facts,samples));
+        }
+    }
+    private static boolean compatible(ResearchMemory.Fact fact,Map<String,String> old,
+                                      Map<String,String> now,Set<String> changed){
+        if(!dependsOnDefinitions(fact.source()))
+            return !fact.source().equals("live:native.harmful_effect")||!old.isEmpty();
+        String definition=fact.definition();
+        if(definition.isEmpty()){
+            definition=fact.key();
+            if(!fact.source().startsWith("world:")&&(changed==null||changed.contains(definition)))return false;
+        }
+        String row=old.get(definition);
+        return row!=null&&!row.isEmpty()&&row.equals(now.get(definition));
+    }
     private static void invalidateWorldFacts(ServerPlayer p,Context c,int revision){
         var current=definitions(p.server,revision);
         boolean definitionsChanged=!current.fingerprint().equals(c.fingerprint);
         if(definitionsChanged||c.worldRevision==-1){
-            var changed=definitionsChanged?changed(c.definitions,current.rows()):Set.<String>of();
-            var validated=withoutStaleDefinitions(c.model,c.metadata,changed);
+            var rows=definitionsChanged?changedRows(c.definitions,current.rows()):Set.<String>of();
+            var changed=withCanonicalKeys(rows);
+            var validated=withoutStaleDefinitions(c.model,c.metadata,changed,rows);
             // A removed fact may have been hiding a prepared one.
             if(validated!=c.model){
                 c.model=validated;
@@ -146,10 +209,16 @@ public final class LearningController {
             }
             if(definitionsChanged){
                 if(changed==null)c.metadata.clear();else c.metadata.removeIf(row->changed.contains(row.key()));
-                c.fingerprint=current.fingerprint();c.definitions=current.rows();c.dirty=true;
+                if(rows==null)c.pendingStudy=null;
+                else if(c.pendingStudy!=null){
+                    c.pendingStudy.retainAll(current.rows().keySet());
+                    for(String key:rows)if(current.rows().containsKey(key))c.pendingStudy.add(key);
+                }
+                c.fingerprint=current.fingerprint();c.dirty=true;
                 SmartAttackAnalyzer.invalidatePatterns(p,changed);
             }
         }
+        c.definitions=current.rows();
         c.worldRevision=revision;
     }
     /** Empirical data are collected only from attributed gameplay, never from reference examples. */
@@ -173,23 +242,20 @@ public final class LearningController {
             if(c.observedThisTick.add(canonical)){
                 c.model.observe(canonical,decision.profile(),trusted,raw,actual,p.getMaxHealth());
                 if(trusted){if(definitionBacked)c.metadata.add(canonical);else c.metadata.remove(canonical);}
-                var original=c.model.fact(identity.key());
-                if(!canonical.equals(identity)&&original!=null&&original.source().startsWith("seed:"))
-                    c.model.observe(identity,decision.profile(),false,raw,actual,p.getMaxHealth());
             }
             if(trusted)c.model.learnFact(new ResearchMemory.Fact(identity.key(),decision.profile(),decision.confidence(),
                     "live:"+decision.reason(),definitionBacked?definition:""));
             c.dirty=true;
         }
-        var proposed=c.model.infer(identity);
+        var proposed=c.model.infer(identity,canonical);
         if(proposed!=null&&(proposed.reason().equals("learned.pretrained")||proposed.reason().equals("learned.research")))return proposed;
         return c.model.infer(canonical);
     }
     public static Status status(ServerPlayer p){
         Context c=context(p);int learned=0;for(var f:c.model.facts())if(!f.source().startsWith("seed:"))learned++;
-        int inspected=WorldStudy.inspected(p),total=WorldStudy.total(p);
+        int inspected=c.inspected(),total=c.definitions.size();
         return new Status(mode(p),pretrained(),SEEDS.size(),learned,c.model.observationCount(),
-                c.model.contradictionCount(),inspected,total,acceptWorldFacts(p)&&!WorldStudy.complete(p));
+                c.model.contradictionCount(),inspected,total,acceptWorldFacts(p)&&inspected<total);
     }
     /** NBT is batched during play; explicit save/clone/logout checkpoints include the latest model. */
     public static void checkpoint(ServerPlayer p,boolean force){
@@ -201,11 +267,24 @@ public final class LearningController {
         ListTag metadata=new ListTag();for(var row:c.model.samples())if(c.metadata.contains(row.context()))metadata.add(StringTag.valueOf(JSON.toJson(row.context())));
         tag.put("Facts",facts);tag.put("Samples",samples);tag.put("Metadata",metadata);
         if(c.definitions!=null){var rows=new CompoundTag();c.definitions.forEach(rows::putString);tag.put("Definitions",rows);}
+        if(c.pendingStudy!=null){
+            var pending=new ListTag();
+            for(String key:c.pendingStudy)pending.add(StringTag.valueOf(key));
+            tag.put("PendingStudy",pending);
+        }
         root(p).put(FLAVOR,tag);
         c.checkpoint=now;c.dirty=false;
-        var retainedSamples=c.model.samples();var retainedMetadata=new ArrayList<ResearchMemory.Context>();for(var sample:retainedSamples)if(c.metadata.contains(sample.context()))retainedMetadata.add(sample.context());
-        c.metadata.retainAll(new HashSet<>(retainedMetadata));
-        if(share())c.archiveDirty=c.loading!=null||!enqueue(archivePath(p),new Archive(SCHEMA,c.model.facts().stream().filter(f->!f.source().startsWith("seed:")).toList(),retainedSamples,List.copyOf(retainedMetadata),c.fingerprint,c.definitions));
+        var retainedSamples=c.model.samples();
+        var retainedMetadata=new HashSet<ResearchMemory.Context>();
+        for(var sample:retainedSamples)if(c.metadata.contains(sample.context()))retainedMetadata.add(sample.context());
+        c.metadata.retainAll(retainedMetadata);
+        if(share()){
+            var scope=new LearningArchive.Scope(c.fingerprint,c.definitions);
+            var learned=c.model.facts().stream().filter(f->!f.source().startsWith("seed:")).toList();
+            var snapshot=new LearningArchive.Snapshot(scope,learned,retainedSamples,Set.copyOf(retainedMetadata));
+            LearningArchive.save(archivePath(p),snapshot,!c.archiveKnown);
+        }
+        c.archiveDirty=false;
     }
     private static Map<String,String> readDefinitions(CompoundTag tag){
         if(!tag.contains("Definitions",Tag.TAG_COMPOUND))return null;
@@ -230,37 +309,15 @@ public final class LearningController {
     }
     private static boolean share(){return !LearningConfig.SPEC.isLoaded()||LearningConfig.SHARE_ACROSS_WORLDS.get();}
     private static Path archivePath(ServerPlayer p){return OutsideServer.home().resolve("learning").resolve(FLAVOR).resolve(p.getUUID()+".json");}
-    private static Archive readArchive(Path path){
-        if(!Files.isRegularFile(path))return null;
-        try{
-            Archive archive=JSON.fromJson(Files.readString(path,StandardCharsets.UTF_8),Archive.class);
-            if(archive!=null&&archive.schema()==SCHEMA)return new Archive(SCHEMA,archive.facts()==null?List.of():archive.facts().stream().filter(Objects::nonNull).filter(f->!f.source().startsWith("seed:")).toList(),archive.samples()==null?List.of():archive.samples().stream().filter(Objects::nonNull).toList(),archive.metadata()==null?List.of():archive.metadata().stream().filter(Objects::nonNull).toList(),Objects.toString(archive.fingerprint(),""),archive.definitions());
-        }catch(IOException|RuntimeException error){LogUtils.getLogger().warn("Learning archive could not be read: {}",error.toString());}
-        return null;
-    }
-    private static boolean enqueue(Path path,Archive snapshot){
-        if(PENDING.size()>=128&&!PENDING.containsKey(path))return false;
-        PENDING.put(path,snapshot);drain();return true;
-    }
-    private static void drain(){
-        if(!WRITING.compareAndSet(false,true))return;
-        IO.execute(()->{try{
-            while(!PENDING.isEmpty())for(var item:PENDING.entrySet()){
-                if(!PENDING.remove(item.getKey(),item.getValue()))continue;
-                Path path=item.getKey(),temporary=path.resolveSibling(path.getFileName()+".tmp");
-                try{
-                    Files.createDirectories(path.getParent());String json=JSON.toJson(item.getValue());
-                    byte[] bytes=json.getBytes(StandardCharsets.UTF_8);
-                    Files.write(temporary,bytes);
-                    try{Files.move(temporary,path,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}
-                    catch(AtomicMoveNotSupportedException ignored){Files.move(temporary,path,StandardCopyOption.REPLACE_EXISTING);}
-                }catch(IOException|RuntimeException error){LogUtils.getLogger().warn("Learning archive could not be saved: {}",error.toString());}
-            }
-        }finally{WRITING.set(false);if(!PENDING.isEmpty())drain();}});
-    }
     public static void forget(ServerPlayer p){MODELS.remove(p);}
     public static void clear(ServerPlayer p){
-        var model=new ResearchMemory();for(var f:SEEDS)model.learnFact(f);var c=new Context(model);c.dirty=true;MODELS.put(p,c);WorldStudy.invalidate(p);
+        var model=new ResearchMemory();for(var f:SEEDS)model.learnFact(f);
+        var c=new Context(model);c.dirty=true;MODELS.put(p,c);
+        if(share()){
+            LearningArchive.clear(archivePath(p));
+            c.archiveKnown=true;
+        }
+        checkpoint(p,true);
     }
     @SubscribeEvent public static void tick(TickEvent.PlayerTickEvent event){
         if(event.phase==TickEvent.Phase.END&&event.player instanceof ServerPlayer p&&p.tickCount%200==0)checkpoint(p,false);
@@ -268,16 +325,17 @@ public final class LearningController {
     @SubscribeEvent(priority=EventPriority.HIGHEST) public static void clone(PlayerEvent.Clone event){
         if(event.getOriginal() instanceof ServerPlayer old&&event.getEntity() instanceof ServerPlayer replacement){
             checkpoint(old,true);replacement.getPersistentData().put(ROOT,root(old).copy());
-            Context previous=MODELS.remove(old);if(previous!=null){var copy=new Context(ResearchMemory.restore(previous.model.facts(),previous.model.samples()));copy.worldRevision=previous.worldRevision;copy.fingerprint=previous.fingerprint;copy.definitions=previous.definitions;copy.metadata.addAll(previous.metadata);copy.loading=previous.loading;copy.archiveDirty=previous.archiveDirty;MODELS.put(replacement,copy);}
+            Context previous=MODELS.remove(old);if(previous!=null){var copy=new Context(ResearchMemory.restore(previous.model.facts(),previous.model.samples()));copy.worldRevision=previous.worldRevision;copy.fingerprint=previous.fingerprint;copy.definitions=previous.definitions;copy.pendingStudy=previous.pendingStudy==null?null:new LinkedHashSet<>(previous.pendingStudy);copy.metadata.addAll(previous.metadata);copy.loading=previous.loading;copy.archiveKnown=previous.archiveKnown;copy.archiveDirty=previous.archiveDirty;MODELS.put(replacement,copy);}
         }
     }
     @SubscribeEvent(priority=EventPriority.HIGHEST) public static void logout(PlayerEvent.PlayerLoggedOutEvent event){
-        if(event.getEntity() instanceof ServerPlayer p){awaitIO();checkpoint(p,true);Context c=MODELS.get(p);if(c!=null&&c.archiveDirty){awaitIO();checkpoint(p,true);}forget(p);}
+        if(event.getEntity() instanceof ServerPlayer p){checkpoint(p,true);forget(p);}
     }
     @SubscribeEvent(priority=EventPriority.HIGHEST) public static void stopping(ServerStoppingEvent event){
-        awaitIO();for(var p:event.getServer().getPlayerList().getPlayers())checkpoint(p,true);awaitIO();
+        for(var p:event.getServer().getPlayerList().getPlayers())checkpoint(p,true);
+        awaitIO();
     }
-    private static void awaitIO(){try{IO.submit(()->{}).get(3,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}catch(ExecutionException|TimeoutException ignored){}}
+    private static void awaitIO(){LearningArchive.awaitIO();}
     @SubscribeEvent public static void started(ServerStartedEvent event){definitions(event.getServer(),WorldStudy.registryRevision(null));DeathTexts.warm();}
     @SubscribeEvent public static void stopped(ServerStoppedEvent event){MODELS.clear();DEFINITIONS.clear();}
     /** Validate a cache once at world load/reload; normal hits use this constant-time cached value. */

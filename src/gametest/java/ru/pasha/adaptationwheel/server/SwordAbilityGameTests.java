@@ -210,6 +210,32 @@ public final class SwordAbilityGameTests {
         h.succeed();
     }
 
+    @GameTest(template = "empty", batch = BATCH)
+    public static void sameTickHealingDoesNotReduceEcho(GameTestHelper h) {
+        TestPlayer player = player(h);
+        unlockEcho(h, player);
+        h.assertTrue(SwordAbilities.activate(player), "Echo must arm");
+        Vec3 centre = player.position().add(0, 0, 1.5);
+        var primary = bare(EntityType.CREEPER, h.getLevel(), 40, centre);
+        var first = spawn(h, EntityType.ZOMBIE, centre.add(2, 0, 0));
+        var second = spawn(h, EntityType.ZOMBIE, centre.add(3, 0, 0));
+        try {
+            player.attack(primary);
+            float damage = 40 - primary.getHealth();
+            h.assertTrue(damage > 4, "Expected a charged hit before the heal");
+            primary.heal(4);
+            assertHealth(h, primary, 44 - damage, "The primary must receive the full heal before the tick ends");
+            tick(player);
+            assertHealth(h, first, 20 - damage / 2, "The first echo uses the original hit");
+            assertHealth(h, second, 20 - damage / 4, "The second echo uses the same original hit");
+        } finally {
+            primary.discard();
+            first.discard();
+            second.discard();
+        }
+        h.succeed();
+    }
+
     private static void unlockEcho(GameTestHelper h, TestPlayer player) {
         learnWarden(h, player);
         killWarden(player);

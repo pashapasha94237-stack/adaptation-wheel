@@ -10,7 +10,7 @@ public final class FpsAdaptationConfig {
     public static final ForgeConfigSpec.DoubleValue WORK;
     static {
         var b = new ForgeConfigSpec.Builder();
-        ENABLED = b.comment("Adapt to sustained 1-59 FPS while wearing an enabled wheel. Stage four unlocks the optional Adapt Boost runtime enhancement.")
+        ENABLED = b.comment("Allow local performance tracking.")
                 .define("fpsAdaptationEnabled", true);
         b.comment("Earned client-only progress for this computer. Menus, loading and background time do not count.").push("progress");
         STAGE = b.defineInRange("completedStages", 0, 0, 4);

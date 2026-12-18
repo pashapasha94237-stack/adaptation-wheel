@@ -14,14 +14,14 @@ A wearable golden adaptation wheel with four resistance stages,
 repeat-hit acceleration, infinite darkness vision, a filtered registry catalogue,
 automatic modded damage/effect analysis and a boss existence stage.
 Includes the Sword of Extermination, positive energy and adapted melee/projectile parries.
-Includes runtime optimization unlocked by completing the fourth FPS adaptation stage.
+Includes Adapt Boost performance settings.
 Install this single JAR; no separate optimization JAR is required.
 '''
 
 [[dependencies.adaptationwheel]]
 modId="pashaboost"
 mandatory=true
-versionRange="[1.8.5,1.9.0)"
+versionRange="[1.8.7,1.9.0)"
 ordering="AFTER"
 side="CLIENT"
 

@@ -3,6 +3,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.lighting.LightEngine;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import ru.pasha.adaptationwheel.AdaptationWheel;
@@ -41,7 +42,8 @@ public final class DarknessLight {
             if(nextLoss>10) continue;
             for(var direction:net.minecraft.core.Direction.values()) {
                 BlockPos next=path.pos().relative(direction);
-                if(best.getOrDefault(next,11)>nextLoss) {
+                if(best.getOrDefault(next,11)>nextLoss && level.hasChunkAt(next)
+                        && LightEngine.getLightBlockInto(level,block,path.pos(),level.getBlockState(next),next,direction,0)==0) {
                     best.put(next,nextLoss);paths.add(new LightPath(next,nextLoss));
                 }
             }

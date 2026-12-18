@@ -4,12 +4,10 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundSource;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import ru.pasha.adaptationwheel.AdaptationWheel;
 import ru.pasha.adaptationwheel.core.VoidText;
 import ru.pasha.adaptationwheel.net.WheelNetwork;
 
@@ -60,7 +58,7 @@ public final class VoidTextAdaptation {
         meta.putBoolean(READ, true);
         WATCHING.remove(player.getUUID());
         AdaptationEvents.state(player).turnOnce();
-        player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(), AdaptationWheel.ADAPTED_SOUND.get(), SoundSource.PLAYERS, 1, 1);
+        AdaptationEvents.playTurns(player, 1);
         AdaptationEvents.saveAndSync(player);
         WheelNetwork.voidText(player, VoidText.STAGE_TICKS, true);
     }

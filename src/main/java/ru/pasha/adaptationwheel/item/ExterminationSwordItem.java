@@ -17,6 +17,7 @@ import net.minecraft.world.item.*;
 import net.minecraft.world.level.Level;
 import ru.pasha.adaptationwheel.core.SwordSettings;
 import ru.pasha.adaptationwheel.server.WorldSlash;
+import ru.pasha.adaptationwheel.server.SwordAbilities;
 
 /** A bandaged forearm blade. Raising it enables adapted parries, never generic shield immunity. */
 public final class ExterminationSwordItem extends SwordItem {
@@ -70,11 +71,19 @@ public final class ExterminationSwordItem extends SwordItem {
         player.startUsingItem(hand);
         return InteractionResultHolder.consume(player.getItemInHand(hand));
     }
+    @Override public boolean hurtEnemy(ItemStack stack,LivingEntity target,LivingEntity wielder) {
+        if(wielder instanceof ServerPlayer player)SwordAbilities.afterMeleeHit(player,target);
+        return super.hurtEnemy(stack,target,wielder);
+    }
     @Override public void releaseUsing(ItemStack stack,Level level,LivingEntity wielder,int remaining) {
         if(wielder instanceof ServerPlayer server)WorldSlash.releaseAim(server,stack);
     }
     @Override public void onStopUsing(ItemStack stack,LivingEntity wielder,int remaining) {
-        if(wielder instanceof ServerPlayer server)WorldSlash.stopAim(server);
+        BladeGuard.clear(wielder);
+        if(wielder instanceof ServerPlayer server) {
+            WorldSlash.stopAim(server);
+            ru.pasha.adaptationwheel.server.ParryAim.setManual(server, false);
+        }
     }
     @Override public void appendHoverText(ItemStack stack,Level level,List<Component> lines,TooltipFlag flag) {
         var settings=SwordSettings.current();
@@ -96,8 +105,10 @@ public final class ExterminationSwordItem extends SwordItem {
         if(!settings.mobMultipliers().isEmpty())
             lines.add(Component.translatable("item.adaptationwheel.extermination_sword.own_multipliers",settings.mobMultipliers().size()).withStyle(ChatFormatting.DARK_GRAY));
         lines.add(Component.translatable("item.adaptationwheel.extermination_sword.parry_title").withStyle(ChatFormatting.GOLD));
-        for(String key:new String[]{"parry1","parry2","parry3"})
+        for(String key:new String[]{"parry1","parry2","parry_return","parry_sonic","parry3"})
             lines.add(Component.translatable("item.adaptationwheel.extermination_sword."+key).withStyle(ChatFormatting.GRAY));
+        lines.add(Component.translatable("item.adaptationwheel.extermination_sword.redirect",
+                Component.keybind("key.adaptationwheel.redirect")).withStyle(ChatFormatting.GOLD));
         lines.add(Component.translatable("item.adaptationwheel.extermination_sword.slash_title").withStyle(ChatFormatting.GOLD));
         if(slash)lines.add(Component.translatable("item.adaptationwheel.extermination_sword.keys_slash").withStyle(ChatFormatting.GRAY));
         for(String key:new String[]{"slash1","slash2","slash3"})

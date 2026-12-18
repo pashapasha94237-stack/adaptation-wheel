@@ -2,13 +2,15 @@
 
 <img src="docs/publishing/curseforge-logo.png" alt="Adaptation Wheel" width="112">
 
-**Current build 4.52.4 removes Underwater Lunge. Main build is Trained + Online Advisor.**
+[Download 4.52.19](https://github.com/pashapasha94237-stack/adaptation-wheel/releases/tag/v4.52.19) · [Changes since 4.52.4](docs/publishing/release-notes-4.52.19.md) · [Adapt Boost 1.8.7 source](embedded-src/adapt-boost-1.20.1-forge-1.8.7-sources.zip)
+
+**4.52.19** keeps the three-second wheel turn, adds a manual setup guide for local analysis and protects items left in legacy wheel storage. The main build is **Trained + Online Advisor**.
 
 **Wear the wheel. Learn from every hit.** Wear a craftable golden wheel to build resistance to the damage and hazards you survive. Unlock boss immunity and wield the Sword of Extermination.
 
 **Environment:** Client and server · **Minecraft Java 1.20.1** · **Forge 47.4.0+** · **Java 17**. For multiplayer, install the same mod version on the server and every client.
 
-[CurseForge project](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [One Adaptation Turn (4K 60 FPS)](#one-adaptation-turn) · [Adaptation to Existence - Wheel Rotation (4K 60 FPS)](https://youtu.be/4GS9t3USQzI) · [Gojo — Infinite Void (4K 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Sukuna — Malevolent Shrine (4K 60 FPS)](https://youtu.be/LTwNyA2Tq_Q) · [Nine wheel looks](#wheel-looks-from-curseforge)
+[CurseForge project](https://www.curseforge.com/minecraft/mc-mods/adaptation-wheel) · [One Adaptation Turn (4K 60 FPS)](#one-adaptation-turn) · [Adaptation to Existence - Wheel Rotation (4K 60 FPS)](https://youtu.be/4GS9t3USQzI) · [Gojo - Infinite Void (4K 60 FPS)](https://youtu.be/B14F_-cPGTg) · [Sukuna - Malevolent Shrine (4K 60 FPS)](https://youtu.be/LTwNyA2Tq_Q) · [Nine wheel looks](#wheel-looks-from-curseforge)
 
 ## One adaptation turn
 
@@ -19,13 +21,13 @@ https://github.com/user-attachments/assets/a8a0cc26-d5be-489f-8882-7dcad43a8fde
 
 [Русская версия](README.ru.md) · [Changelog (RU)](CHANGELOG.md) · [Releases](https://github.com/pashapasha94237-stack/adaptation-wheel/releases) · [Report a bug](https://github.com/pashapasha94237-stack/adaptation-wheel/issues)
 
-![Minecraft 1.20.1](https://img.shields.io/badge/Minecraft-1.20.1-5b8c3a) ![Forge 47.4+](https://img.shields.io/badge/Forge-47.4.0%2B-1f6feb) ![Java 17](https://img.shields.io/badge/Java-17-b07219) ![Version 4.52.4](https://img.shields.io/badge/version-4.52.4-d4a017) ![License MIT](https://img.shields.io/badge/license-MIT-green)
+![Minecraft 1.20.1](https://img.shields.io/badge/Minecraft-1.20.1-5b8c3a) ![Forge 47.4+](https://img.shields.io/badge/Forge-47.4.0%2B-1f6feb) ![Java 17](https://img.shields.io/badge/Java-17-b07219) ![Version 4.52.19](https://img.shields.io/badge/version-4.52.19-d4a017) ![License MIT](https://img.shields.io/badge/license-MIT-green)
 
 ![The adaptation menu (J): wheel summary, running adaptations, protection by category](docs/screenshots/menu-summary.jpg)
 
 The wheel adapts to damage, mob species, harmful effects and conditions, including attacks from other mods. Four stages take it from **20% to 100% protection**. Repeat hits that deal damage speed the current stage up. Bosses get a fifth stage with full protection and a charged sword finisher. The built-in analyzer classifies attacks locally. The wheel also learns 39 non-combat adaptations, unlocks an embedded FPS optimizer, and comes with the Sword of Extermination and nine looks.
 
-The wheel, the sword, and **Adapt Boost 1.8.5** ship in one JAR in 4.52.4. Distant Horizons can be installed as a separate mod.
+The wheel, the sword, and **Adapt Boost 1.8.7** ship in one JAR. Distant Horizons can be installed as a separate mod.
 
 ## Contents
 
@@ -53,7 +55,7 @@ The wheel, the sword, and **Adapt Boost 1.8.5** ship in one JAR in 4.52.4. Dista
 ### The wheel
 
 - **Craft:** 8 gold ingots around a Nether Star (`/give @s adaptationwheel:wheel`). Right-click wears it in the head slot; the previous helmet goes to your hand. No durability, no armour points.
-- **Adaptation starts with the first hit you survive.** Stages **I–IV** give **20 → 40 → 70 → 100 %** protection against that source. Stage time depends on the category (fire 8/20/32/44 s, physical and projectiles 20/50/80/110 s, magic and bosses 40/80/120/160 s, see the table below). The end of a stage: a sound, one 45° turn of the wheel, a full heal (can be turned off).
+- **Adaptation starts with the first hit you survive.** Stages **I-IV** give **20 → 40 → 70 → 100 %** protection against that source. Stage time depends on the category (fire 8/20/32/44 s, physical and projectiles 20/50/80/110 s, magic and bosses 40/80/120/160 s, see the table below). The end of a stage: a sound, one 45° turn of the wheel, a full heal (can be turned off).
 - **Repeat hits accelerate.** Each hit of the same source during a stage adds +30 % to the countdown speed (×1.30, ×1.60, ×1.90…). The menu and HUD show time in «seconds of adaptation at ×1» plus a gold speed chip; a hit flashes «+30% speed». **Element experience:** every mastered source of a category makes new sources of that category start 5 % faster, up to +35 %.
 - **Shared protection.** Related sources share all four stages. Groups include lava and fire, drowning and suffocation, falling blocks, falls and elytra impacts, prickly plants, retaliatory thorns, arrows and supported crossbow bolts, and explosions including beds and respawn anchors in the wrong dimension. Stage IV covers every source in its group at the default settings.
 - **Wither roses.** The rose trains protection against the Wither status effect. The Wither boss and its skulls have their own progress and gain no speed bonus from mastering the rose effect.
@@ -82,7 +84,9 @@ The wheel, the sword, and **Adapt Boost 1.8.5** ship in one JAR in 4.52.4. Dista
 - **14 categories** (fire, physical, projectile, explosion, magic, effect, hunger, cold, darkness, environment, light, electric, poison, suffocation), each with its own stage times.
 - **Evidence order:** datapack tags `adaptationwheel:adaptation/<category>` → vanilla damage-type tags and known vanilla types → observed delivery and attributed elements → compatibility tables (428 damage types from a 616-mod corpus, 13 tags) → the type's own mod tags → attributed effects → name vocabulary → harmful effect → fallback. Every verdict carries a confidence value and a reason shown in the menu.
 - **Three learning modes** (Ctrl+L): *Base only*; *Learns in combat* (remembers real hits, effects and how protection worked); *Combat + world study* (reads the damage types and effects of installed mods ahead of time, 8 definitions/s by default, never generates chunks and never grants stages). Memory lives in player NBT and in `adaptationwheel/learning/<trained|untrained>/<UUID>.json`.
-- **Deep analysis (experimental)** starts off. Open **J → Learning** to switch on background review of uncertain attacks. In singleplayer on Windows x64, the first download of a selected local model and llama.cpp requires confirmation. The managed runtime runs in a Windows AppContainer with no network capabilities and communicates through a filesystem socket. It can read the selected weights and engine files, write to its own workspace, and use the system components needed for Vulkan. The main analyzer continues if the sandbox cannot start. Turn the experiment off to stop model review and pause any active download.
+- **Experimental deep analysis** is off by default. In **J > Learning**, turn it on for background review. CPU review works on its own. For optional Qwen on Windows x64, open **Model** and install the official llama.cpp b12855 Vulkan build and the matching GGUF manually. The mod checks hashes and asks before running llama-server in a Windows AppContainer. It uses a private socket, GPU and a separate workspace. It does not fetch programs, models or libraries. Untrusted programs are dangerous. Verify your source, expect extra GPU memory use and turn the feature off to stop it.
+- **Online advisor** builds can send the classification, confidence, risk band and evidence flags to a user-managed loopback gateway on port 9877. The gateway can forward the request to your chosen provider. A separate local service on port 9876 can review the projectile type and proposed category. Both switches default to off. Configure providers and credentials outside Minecraft.
+- **Multiplayer privacy.** Remote servers, including LAN hosts, receive optional battery, memory, log error, settings change and repeated notification triggers only if you allow it in Memory and privacy. Only event names are shared. Singleplayer works without this permission.
 - **Learned patterns:** three agreeing known abilities can cautiously refine a new weak category; contradictions abstain; guesses never train themselves; stages and immunity never transfer.
 - **Manual fix:** press **K** in the details to correct a category (or take the correction back). Only the name and the stage times of that row change; the analyzer keeps collecting data.
 - **`/adaptation why <adaptation>`** explains category, confidence, reason, facts, danger pace, what a mob mainly hits with, and element experience.
@@ -102,16 +106,18 @@ The wheel, the sword, and **Adapt Boost 1.8.5** ship in one JAR in 4.52.4. Dista
 ### Sword of Extermination
 
 - Craft: quartz block, string, end rod, netherite ingot (pattern ` Q ` / `SQS` / `ENE`). 10 damage, **×2 to undead, ×4 to mobs you choose** (each can have its own multiplier in Configured). Worn on the forearm in first person.
-- **Parry:** hold right-click to deflect melee strikes and incoming projectiles of an attacker you have adapted to from stage I (the wheel must be worn). Since 4.51.2, arrows collide with the raised blade, pause briefly at contact and return to their shooter with synchronized client movement.
+- **Parry.** Wear the active wheel, reach stage I against the attacker, and hold right-click in parry mode. Face the attacker. Each successful parry costs two durability. The arm moves to meet a shot. An arrow must touch the actual blade before it can return.
+- **Returning arrows.** Stage I aims at the shooter. Stage II compensates for drag and gravity, III leads moving targets, and IV and V briefly correct the returning arrow's course. Hold **Left Alt** while parrying to aim at the point under your crosshair instead. You can rebind the key in Controls.
+- **Warden sonic boom.** Stage I against the Warden stops a frontal boom and its knockback. Stages II, III and IV send back a pulse with 5, 10 and 20 base damage. At active stage V it deals 40 and can hit several enemies in a line. Left Alt also directs the pulse.
 - **Melee familiarity.** While wearing the wheel, the sword's damage against a mob scales with your progress against its species. The multipliers from stage 0 through IV are ×0.85, ×1.00, ×1.10, ×1.25, and ×1.40.
 - **Warden Echo.** Defeat the Warden with the sword after stage V, select Echo in **J → Sword**, then press **R** to arm it. It sends 50% and 25% of the next charged strike's damage to up to two nearby enemies.
-- **World Slash.** Stage V against any boss unlocks it. Use Shift + right-click to switch modes. Hold right-click to preview the horizontal 64 × 20 block plane, aim up or down to change its height, then release to fire. The slash deals up to **300 HP (150 hearts)** to eligible enemies through armour, resistance, absorption and walls. It pierces Jujutsu Craft's Infinity, costs 3 durability, and has a 45 s cooldown. Block cutting is off by default.
+- **World Slash.** Stage V against any boss unlocks it. Use Shift + right-click to switch modes. Hold right-click to preview the horizontal 64 × 20 block plane, aim up or down to change its height, then release to fire. The slash deals up to **300 HP (150 hearts)** to eligible enemies through armour, resistance, absorption and walls. It pierces Jujutsu Craft's Infinity, costs 3 durability, and takes 45 seconds to recharge. During that time you can immediately switch to parrying, even with the same sword. Block cutting is off by default.
 
 [Projectile Parry (4K 60 FPS)](https://youtu.be/vLXHUhtVYeE) · [World Slash (4K 60 FPS)](https://youtu.be/q-kOFotPIr4)
 
-### Low FPS → Adapt Boost
+### Adapt Boost
 
-When your FPS stays between 1 and 59, the «Low FPS» adaptation runs. Stage IV unlocks the embedded **Adapt Boost** optimizer (mod ID `pashaboost`): **F8** opens its settings with standard Minecraft controls, **F9** runs an A/B measurement, and **F10** toggles it. The game opens its usual Video Settings screen, including OptiFine's controls when installed. Adapt Boost includes a FerriteCore-based memory port, direct glyph lookup, sign text culling, sampler-name and vertex-element caches, entity data lock elision, particle light sharing, primitive-array quad sorting, same-value XP orb merging, a frame cap while the window is unfocused, distant-mob culling and version-gated fixes for hotspots in Alex's Mobs, Twilight Forest, BrandonsCore and Mahou Tsukai. Every feature has a JVM opt-out (`-Dpashaboost.disable*`). The mixin plugin stands down next to mods that replace the same thing (Embeddium, Sodium-based mods, ModernFix, Clumps, FerriteCore, Lithium, Oculus…). Adapt Boost runs on the client.
+**F8** opens the built-in performance settings. With the profile active, **F9** runs an A/B measurement and **F10** toggles the controller. The game opens its usual Video Settings screen, including OptiFine's controls when installed. Adapt Boost includes a FerriteCore-based memory port, direct glyph lookup, sign text culling, sampler-name and vertex-element caches, entity data lock elision, particle light sharing, primitive-array quad sorting, same-value XP orb merging, a frame cap while the window is unfocused, distant-mob culling and version-gated fixes for hotspots in Alex's Mobs, Twilight Forest, BrandonsCore and Mahou Tsukai. Every feature has a JVM opt-out (`-Dpashaboost.disable*`). The mixin plugin stands down next to mods that replace the same thing (Embeddium, Sodium-based mods, ModernFix, Clumps, FerriteCore, Lithium, Oculus…). Adapt Boost runs on the client.
 
 ### 39 non-combat adaptations
 
@@ -142,7 +148,7 @@ Ctrl+K or the «Look» button: **Golden Wheel** (default), **Clockwork Gear**, *
 ### Advancements, commands, integration
 
 - **8 advancements** in their own tab: Adaptation Wheel, Wheel Above Your Head, First Turn, Won't Work Again (stage IV), Adaptation to Existence, The Wheel's Records (menu), Sword of Extermination, World Slash. Earlier progress is credited silently at login.
-- **`/adaptation`:** `on`, `off`, `status`, `reset`, `list [page]`, `info <adaptation>`, `why <adaptation>`, `enable|disable <adaptation>` for yourself; operators also get `learn <players> <0–4> <adaptation>`, `forget`, `on|off|reset <players>`, `status <player>`, `list <player>`. Tab completion asks the server.
+- **`/adaptation`:** `on`, `off`, `status`, `reset`, `list [page]`, `info <adaptation>`, `why <adaptation>`, `enable|disable <adaptation>` for yourself; operators also get `learn <players> <0-4> <adaptation>`, `forget`, `on|off|reset <players>`, `status <player>`, `list <player>`. Tab completion asks the server.
 - Open **J → Settings** or **Mods → Adaptation Wheel → Config** for the built-in editor. The world owner and server operators can change world rules. Other players can view them and edit their own client settings. Configured remains optional.
 - **Languages:** English and Russian (about 2,400 strings each).
 
@@ -167,10 +173,10 @@ Tag names: `fire`, `physical`, `magic`, `effect`, `hunger`, `cold`, `darkness`, 
 
    | File | What it is |
    | --- | --- |
-   | `adaptation-wheel-1.20.1-4.52.4-trained-online.jar` | **Main download.** 506 prepared knowledge hints and an optional external API advisor, disabled until configured. |
-   | `adaptation-wheel-1.20.1-4.52.4-trained.jar` | The same prepared knowledge, without the external advisor. |
-   | `adaptation-wheel-1.20.1-4.52.4-untrained-online.jar` | Built-in rules and learning without the extra prepared base; optional external advisor. |
-   | `adaptation-wheel-1.20.1-4.52.4-untrained.jar` | Built-in rules and learning without the extra prepared base or external advisor. |
+   | `adaptation-wheel-1.20.1-4.52.19-trained-online.jar` | **Main download.** 506 prepared knowledge hints and an optional external API advisor, disabled until configured. |
+   | `adaptation-wheel-1.20.1-4.52.19-trained.jar` | The same prepared knowledge, without the external advisor. |
+   | `adaptation-wheel-1.20.1-4.52.19-untrained-online.jar` | Built-in rules and learning without the extra prepared base; optional external advisor. |
+   | `adaptation-wheel-1.20.1-4.52.19-untrained.jar` | Built-in rules and learning without the extra prepared base or external advisor. |
 
 2. Put it into `mods`. Remove any older wheel jar: every variant shares the mod ID `adaptationwheel`.
 3. Do **not** install a second copy of Adapt Boost; it is inside. Configured is optional. Distant Horizons is not needed; it can be installed separately and runs on its own (once Adapt Boost is active, its optional lightmap optimisation for Distant Horizons applies too).
@@ -178,7 +184,7 @@ Tag names: `fire`, `physical`, `magic`, `effect`, `hunger`, `cold`, `darkness`, 
 5. **OptiFine:** works with 1.20.1 HD U I6_pre6.
 6. **Updating from 4.48.x:** saved «Landscape memory» progress is dropped when you join a world. Terrain that Distant Horizons already recorded (`DistantHorizons.sqlite` files) stays on disk; delete it by hand if you do not need it.
 
-SHA-256 checksums of every release file are in the accompanying `SHA256SUMS.txt`. Validation details are in `VALIDATION-4.52.4.md`.
+SHA-256 checksums of every release file are in the accompanying `SHA256SUMS.txt`. Validation details are in `VALIDATION-4.52.19.md`.
 
 ## Configuration
 
@@ -187,11 +193,10 @@ SHA-256 checksums of every release file are in the accompanying `SHA256SUMS.txt`
 | `saves/<world>/serverconfig/adaptationwheel-server.toml` | stage times per category and per mob, `sourceOverrides` rules, protection per stage, healing, existence stage, sword, analyzer |
 | `…/adaptationwheel-utility-server.toml` | switches and numbers of the non-combat adaptations, aim settings |
 | `…/adaptationwheel-learning-server.toml` | learning mode, definitions per second |
-| `config/adaptationwheel-fps-client.toml` | «Low FPS» progress |
 | `config/adaptationwheel-utility-client.toml` | memory threshold |
 | `config/adaptationwheel-appearance-client.toml` | wheel look, Shrine cuts, Void effects |
 | `config/pashaboost-client.toml`, `config/pashaboost-common.toml` | Adapt Boost (also the F8 screen) |
-| `config/adaptationwheel-neural-common.toml` | `-online` variants only: endpoint, model, name of the key environment variable |
+| `config/adaptationwheel-advisor-common.toml` | `-online` variants only: optional gateway and local service toggles, timeout and request budget |
 
 Source-specific times: `sourceOverrides = ["mob:examplemod:creature=5,10,15,20,25"]` (five stage times in seconds, `0` inherits the category). On a server the administrator's settings apply to everyone.
 
@@ -200,19 +205,19 @@ Source-specific times: `sourceOverrides = ["mob:examplemod:creature=5,10,15,20,2
 Requires JDK 17; the Gradle wrapper is included (ForgeGradle 6, Forge 1.20.1-47.4.0).
 
 ```powershell
-.\gradlew.bat build                 # one jar in build/libs, unit tests included
-.\gradlew.bat build -PpretrainedKnowledge=false    # untrained variant
-.\gradlew.bat build -PneuralOnline=true            # online variant
+.\gradlew.bat --offline build                 # one jar in build/libs, unit tests included
+.\gradlew.bat --offline build -PpretrainedKnowledge=false    # untrained variant
+.\gradlew.bat --offline build -PneuralOnline=true            # online variant
 ```
 
-The build embeds `embedded/adapt-boost-1.20.1-forge-1.8.5.jar` byte for byte. Its sources are in `embedded-src/`. Combine the two Gradle properties above to select one of the four variants. Forge shows the same version for all four JARs. The file suffix identifies which variant is installed.
+The build embeds `embedded/adapt-boost-1.20.1-forge-1.8.7.jar` byte for byte. Its sources are in `embedded-src/`. Combine the two Gradle properties above to select one of the four variants. Forge shows the same version for all four JARs. The file suffix identifies which variant is installed.
 
 GameTests run separately and without the embedded jars:
 
 ```powershell
 Remove-Item build\resources\main\META-INF\jarjar\*.jar -ErrorAction SilentlyContinue
-.\gradlew.bat runGameTestServer
-.\gradlew.bat build        # a jar built in the same invocation as the GameTest server lacks the embedded mods
+.\gradlew.bat --offline runGameTestServer
+.\gradlew.bat --offline build        # a jar built in the same invocation as the GameTest server lacks the embedded mods
 ```
 
 The author builds offline with a local JDK in `.tools/` and a Gradle cache in `.gradle-user-home` (`build-mod.ps1`); a normal online Gradle build works the same way.
@@ -220,7 +225,7 @@ The author builds offline with a local JDK in `.tools/` and a Gradle cache in `.
 ## Tests and QA
 
 - **Unit tests** of the pure core (`src/test`, task `coreTest`, part of `check`): state machine, analyzer rules, layouts over every GUI size, skin rig, summary raster, void text and more.
-- **253 Forge GameTests** (`src/gametest`) cover server players, damage, effects, commands, advancements, utility adaptations, sword abilities, World Slash and network packets.
+- **Forge GameTests** (`src/gametest`) cover server players, damage, effects, commands, advancements, utility adaptations, sword abilities, World Slash and network packets.
 - **Real-client probe runs** (`compat-tests/`, a Forge test mod that scripts the client, takes screenshots and checks the synced state) with and without OptiFine and in multi-mod packs. The other mods' jars are local inputs and are not part of the repository.
 - Every release has a `VALIDATION-<version>.md` with what was run and what was not.
 
@@ -260,7 +265,7 @@ CHANGELOG.md, VALIDATION-*.md, *-ANALYZER.md, UTILITY-MECHANICS.md   history and
 - The wheel's own code, data, models and texts: **MIT** ([LICENSE](LICENSE)).
 - **Adapt Boost** uses MIT, with two ModernFix-derived classes under LGPL-3.0-or-later and FerriteCore-derived code under MIT. Ideas credited to particle_core, Clumps, Dynamic FPS, ImmediatelyFast, Embeddium, Sodium, Lithium and MoreCulling.
 - Full notices, hashes and source pins: [THIRD-PARTY.md](THIRD-PARTY.md).
-- The looks «Malevolent Shrine» and «Infinite Void» are original models whose names reference *Jujutsu Kaisen*; no third-party assets are included. Minecraft is a trademark of Mojang/Microsoft; this is an unofficial mod.
+- The looks «Malevolent Shrine» and «Infinite Void» are original models whose names reference *Jujutsu Kaisen*; see [third-party notices](THIRD-PARTY.md) for asset and license details. Minecraft is a trademark of Mojang/Microsoft; this is an unofficial mod.
 
 **Author:** Pasha.
 

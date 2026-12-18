@@ -26,13 +26,29 @@ public final class SlashPlane {
     }
     /** Separating-axis test of an axis-aligned box (centre, half sizes) against the slab. */
     public boolean hits(double cx,double cy,double cz,double hx,double hy,double hz){
-        double dx=cx-ox,dy=cy-oy,dz=cz-oz;
-        double alongN=dx*n[0]+dy*n[1]+dz*n[2],rn=hx*Math.abs(n[0])+hy*Math.abs(n[1])+hz*Math.abs(n[2]);
-        if(Math.abs(alongN)>thickness/2+rn)return false;
-        double alongF=dx*f[0]+dy*f[1]+dz*f[2],rf=hx*Math.abs(f[0])+hy*Math.abs(f[1])+hz*Math.abs(f[2]);
-        if(alongF+rf<0||alongF-rf>length)return false;
-        double alongB=dx*b[0]+dy*b[1]+dz*b[2],rb=hx*Math.abs(b[0])+hy*Math.abs(b[1])+hz*Math.abs(b[2]);
-        return Math.abs(alongB)<=span+rb;
+        double dx=(cx-ox)-f[0]*length/2,dy=(cy-oy)-f[1]*length/2,dz=(cz-oz)-f[2]*length/2;
+        // Face normals of both boxes, followed by the cross products of their edge directions.
+        // On a horizontal cut the world X/Z axes separate boxes beyond a rotated corner.
+        if(separated(1,0,0,dx,dy,dz,hx,hy,hz)||separated(0,1,0,dx,dy,dz,hx,hy,hz)
+                ||separated(0,0,1,dx,dy,dz,hx,hy,hz))return false;
+        return overlapsAxes(f,dx,dy,dz,hx,hy,hz)&&overlapsAxes(b,dx,dy,dz,hx,hy,hz)
+                &&overlapsAxes(n,dx,dy,dz,hx,hy,hz);
+    }
+
+    private boolean overlapsAxes(double[] axis,double dx,double dy,double dz,double hx,double hy,double hz){
+        double x=axis[0],y=axis[1],z=axis[2];
+        return !separated(x,y,z,dx,dy,dz,hx,hy,hz)
+                &&!separated(0,z,-y,dx,dy,dz,hx,hy,hz)
+                &&!separated(-z,0,x,dx,dy,dz,hx,hy,hz)
+                &&!separated(y,-x,0,dx,dy,dz,hx,hy,hz);
+    }
+
+    private boolean separated(double x,double y,double z,double dx,double dy,double dz,double hx,double hy,double hz){
+        double distance=Math.abs(dx*x+dy*y+dz*z);
+        double box=hx*Math.abs(x)+hy*Math.abs(y)+hz*Math.abs(z);
+        double slab=length/2*Math.abs(f[0]*x+f[1]*y+f[2]*z)
+                +span*Math.abs(b[0]*x+b[1]*y+b[2]*z)+thickness/2*Math.abs(n[0]*x+n[1]*y+n[2]*z);
+        return distance>box+slab+1e-10*(Math.abs(x)+Math.abs(y)+Math.abs(z));
     }
     /** A point on the plane: {@code forward} blocks ahead, {@code side} blocks along the blade. */
     public double[] point(double forward,double side){

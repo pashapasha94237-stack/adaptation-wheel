@@ -53,7 +53,7 @@ public final class MovementAdaptations {
     private static final int[] PORTAL={80,60,40,20,1};
     /** Lifetime of water placed in an ultra-warm dimension at stages I-III (stage IV keeps it). */
     private static final int[] WATER_TICKS={0,60,200,600,-1};
-    private static final int SMELT_RADIUS=8,SMELT_LIMIT=16,WATER_LIMIT=512;
+    private static final int SMELT_RADIUS=8,WATER_LIMIT=512;
     /** Pending timed water of the running server (saved in the overworld's data storage), re-read when the server changes. */
     private static TimedWater DATA;
     /** The same positions per dimension, for the O(1) lookup in the fluid-source event, which fires for every fluid tick. */
@@ -70,6 +70,8 @@ public final class MovementAdaptations {
         if(v==null||v.x>=1&&v.y>=1&&v.z>=1)return v;
         if(e instanceof ServerPlayer p)MetaServer.expose(p,MetaMechanic.STICKY);
         int s=MetaHooks.stage(e,MetaMechanic.STICKY);
+        // Entity.move clears velocity whenever stuckSpeedMultiplier is nonzero, even for (1,1,1).
+        if(s==4 && v.x<=1 && v.y<=1 && v.z<=1)return Vec3.ZERO;
         return s==0?v:new Vec3(v.x<1?lerp(v.x,s):v.x,v.y<1?lerp(v.y,s):v.y,v.z<1?lerp(v.z,s):v.z); // powder snow's y=1.5 stays
     }
     /** Return value of {@code Entity.getBlockSpeedFactor}: soul sand (without Soul Speed), honey. */
@@ -240,7 +242,7 @@ public final class MovementAdaptations {
         var type=be.getClass();
         return type==FurnaceBlockEntity.class||type==SmokerBlockEntity.class||type==BlastFurnaceBlockEntity.class||type==BrewingStandBlockEntity.class;
     }
-    /** Vanilla furnace-like block entities within 8 blocks, nearest first, from chunks that are already loaded. */
+    /** Vanilla furnace-like block entities within 8 blocks from chunks that are already loaded. */
     private static List<BlockEntity> find(ServerPlayer p){
         var level=p.serverLevel();var center=p.position();var found=new ArrayList<BlockEntity>();
         int minX=(int)Math.floor(center.x-SMELT_RADIUS)>>4,maxX=(int)Math.floor(center.x+SMELT_RADIUS)>>4,minZ=(int)Math.floor(center.z-SMELT_RADIUS)>>4,maxZ=(int)Math.floor(center.z+SMELT_RADIUS)>>4;
@@ -250,13 +252,15 @@ public final class MovementAdaptations {
             for(var be:chunk.getBlockEntities().values())
                 if(!be.isRemoved()&&vanilla(be)&&inSmeltRange(be.getBlockPos(),center))found.add(be);
         }
-        found.sort(Comparator.comparingDouble(be->be.getBlockPos().distToCenterSqr(center.x,center.y,center.z)));
-        return found.size()>SMELT_LIMIT?new ArrayList<>(found.subList(0,SMELT_LIMIT)):found;
+        return found;
     }
     private static boolean inSmeltRange(BlockPos pos,Vec3 center){
         return pos.distToCenterSqr(center)<=SMELT_RADIUS*SMELT_RADIUS;
     }
     private static void speedUp(ServerLevel level,BlockEntity be,int wanted,long now){
+        if(be.isRemoved())return;
+        if(be instanceof AbstractFurnaceBlockEntity furnace && furnace.isEmpty()
+                && !furnace.getBlockState().getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT))return;
         var done=EXTRA.computeIfAbsent(be,x->new long[2]);int todo;
         if(done[0]==now){todo=Math.max(0,wanted-(int)done[1]);done[1]=Math.max(done[1],wanted);}
         else{done[0]=now;done[1]=wanted;todo=wanted;}

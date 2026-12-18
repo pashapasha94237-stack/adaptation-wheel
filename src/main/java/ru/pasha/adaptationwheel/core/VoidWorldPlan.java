@@ -71,7 +71,7 @@ public final class VoidWorldPlan {
         return Math.max(0, 1 - since / MELT);
     }
 
-    /** Glyphs in a line: 5–8, three more from the third line on. */
+    /** Glyphs in a line: 5-8, three more from the third line on. */
     public static int lineLength(double roll, int lines) {
         return 5 + (int) Math.floor(roll * 4) + (lines >= 3 ? 3 : 0);
     }
@@ -131,7 +131,7 @@ public final class VoidWorldPlan {
 
     /**
      * A spark of one cycle at this age: its offset from the core (x, y, z), u = age/life, k (how far it has fallen in),
-     * tone and size, as the mock-up's {@code starAt}. Born 2.3–4 blocks out, circling, then spiralling in faster.
+     * tone and size, as the mock-up's {@code starAt}. Born 2.3-4 blocks out, circling, then spiralling in faster.
      */
     public static double[] star(int i, long cycle, double local) {
         Rng q = new Rng("star|" + i + "|" + cycle);

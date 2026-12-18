@@ -37,6 +37,9 @@ public final class WorldSlashAimGameTests {
     public static void slashLandsOnReleaseAtTheLatestYawAndHeight(GameTestHelper h) {
         var player=slasher(h);
         var sword=player.getMainHandItem();
+        // Keep the three targets in the fixture's ticking chunk regardless of GameTest batch order.
+        var chunk=player.chunkPosition();
+        player.setPos(chunk.getMinBlockX()+13.5,player.getY(),chunk.getMinBlockZ()+1.5);
         Vec3 eye=player.getEyePosition();
         var raisedTarget=spawn(h,EntityType.ZOMBIE,eye.add(-12,3,0));
         var lowTarget=spawn(h,EntityType.ZOMBIE,eye.add(-12,-1,0));
@@ -52,8 +55,10 @@ public final class WorldSlashAimGameTests {
                     && plane.length==64 && plane.span==10,"The aimed cut must stay horizontal and cover 64 by 20 blocks");
             player.releaseUsingItem();
             h.assertTrue(!raisedTarget.isAlive()&&lowTarget.isAlive()&&originalDirection.isAlive(),
-                    "The cast must use the final yaw and only intersect entities at the selected height");
-            h.assertTrue(sword.getDamageValue()==3&&player.getCooldowns().getCooldownPercent(sword.getItem(),0)==1
+                    "The cast must use the final yaw and only intersect entities at the selected height"
+                    + " (raised=" + raisedTarget.getHealth() + ", low=" + lowTarget.getHealth()
+                    + ", original direction=" + originalDirection.getHealth() + ")");
+            h.assertTrue(sword.getDamageValue()==3&&WorldSlash.remainingCooldown(player)==900
                     &&WorldSlash.COOLDOWN==900,"The cast should cost three durability and start a 45-second cooldown");
             use(player);
             h.assertTrue(!player.isUsingItem(),"A sword on cooldown must not start a new aim");
@@ -130,6 +135,93 @@ public final class WorldSlashAimGameTests {
         h.succeed();
     }
 
+    @GameTest(template="empty",batch="slash_release_geometry")
+    public static void slashMissesBoxBeyondRotatedCorner(GameTestHelper h) {
+        var player=slasher(h);
+        player.setYRot(45);
+        var plane=WorldSlash.plane(player);
+        double[] end=plane.point(plane.length,plane.span);
+        var outside=spawn(h,EntityType.ZOMBIE,new Vec3(end[0]-.45,plane.oy-.85,end[2]));
+        var inside=spawn(h,EntityType.ZOMBIE,new Vec3(end[0]+.15,plane.oy-.85,end[2]));
+        try {
+            double gap=end[0]-outside.getBoundingBox().maxX;
+            h.assertTrue(gap>.14&&gap<.16,"The outside hitbox must have a 0.15-block gap");
+            float health=outside.getHealth();
+            WorldSlash.cut(player,h.getLevel(),plane);
+            h.assertTrue(outside.getHealth()==health&&!inside.isAlive(),"Only the hitbox intersecting the far corner takes damage");
+        } finally {
+            outside.discard();
+            inside.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",batch="slash_release_geometry")
+    public static void delayedSlashKeepsReleaseYawAndPitch(GameTestHelper h) {
+        var player=slasher(h);
+        var sword=player.getMainHandItem();
+        Vec3 eye=player.getEyePosition();
+        var original=spawn(h,EntityType.ZOMBIE,eye.add(0,3,28));
+        var turned=spawn(h,EntityType.ZOMBIE,eye.add(28,0,0));
+        var low=spawn(h,EntityType.ZOMBIE,eye.add(0,-1,28));
+        try {
+            use(player);
+            int slot=player.getInventory().selected;
+            player.setYRot(-90);
+            WorldSlash.releaseInput(player,(slot+1)%9,0,-30);
+            WorldSlash.releaseInput(player,slot,Float.NaN,-30);
+            h.assertTrue(player.isUsingItem()&&noCost(player,sword),"Invalid releases must leave the accepted aim alone");
+            WorldSlash.releaseInput(player,slot,0,-30);
+            WorldSlash.releaseInput(player,slot,0,-30);
+            player.releaseUsingItem();
+            h.assertTrue(!original.isAlive()&&turned.isAlive()&&low.isAlive(),"Only the target at the release yaw and height is cut");
+            h.assertTrue(!player.isUsingItem()&&player.getYRot()==-90&&sword.getDamageValue()==3
+                    &&WorldSlash.remainingCooldown(player)==900,"Release spends one cast without changing the later view");
+        } finally {
+            original.discard();
+            turned.discard();
+            low.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",batch="world_slash_ability_cooldown",timeoutTicks=920)
+    public static void slashCooldownLeavesParryAvailableAndFollowsThePlayer(GameTestHelper h) {
+        var player=slasher(h);
+        var sword=player.getMainHandItem();
+        use(player);
+        player.releaseUsingItem();
+        h.assertTrue(WorldSlash.remainingCooldown(player)==900 && !player.getCooldowns().isOnCooldown(sword.getItem()),
+                "Only the slash should start a 900-tick cooldown");
+
+        player.setShiftKeyDown(true);
+        player.gameMode.useItem(player,player.level(),sword,MAIN);
+        player.setShiftKeyDown(false);
+        player.gameMode.useItem(player,player.level(),sword,MAIN);
+        h.assertTrue(!WorldSlash.selected(sword)&&ExterminationSwordItem.isParrying(player),
+                "Normal server input must switch the mode and raise the guard on the cast tick");
+        player.releaseUsingItem();
+        var second=new ItemStack(sword.getItem());
+        player.setItemInHand(MAIN,second);
+        toggleMode(player);
+        use(player);
+        WorldSlash.cast(player,second,MAIN);
+        h.assertTrue(!player.isUsingItem() && second.getDamageValue()==0 && WorldSlash.remainingCooldown(player)==900,
+                "A new blade and a mode switch must not bypass or restart the ability cooldown");
+        h.runAfterDelay(899,()->{
+            use(player);
+            h.assertTrue(WorldSlash.remainingCooldown(player)==1&&!player.isUsingItem(),"The final cooldown tick must still block a new aim");
+        });
+        h.runAfterDelay(900,()->{
+            h.assertTrue(WorldSlash.remainingCooldown(player)==0,"The ability should be ready after 45 seconds");
+            use(player);
+            player.releaseUsingItem();
+            h.assertTrue(second.getDamageValue()==3&&WorldSlash.remainingCooldown(player)==900,
+                    "The replacement sword must be able to cast again on tick 900");
+            h.succeed();
+        });
+    }
+
     private static void use(ServerPlayer player) {
         player.getMainHandItem().getItem().use(player.level(),player,MAIN);
     }
@@ -141,7 +233,7 @@ public final class WorldSlashAimGameTests {
     }
 
     private static boolean noCost(ServerPlayer player,ItemStack sword) {
-        return sword.getDamageValue()==0&&!player.getCooldowns().isOnCooldown(sword.getItem());
+        return sword.getDamageValue()==0&&WorldSlash.remainingCooldown(player)==0&&!player.getCooldowns().isOnCooldown(sword.getItem());
     }
 
     private static <T extends Mob> T spawn(GameTestHelper h,EntityType<T> type,Vec3 at) {

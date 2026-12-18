@@ -6,7 +6,7 @@ package ru.pasha.adaptationwheel.client;
  * narrower than 560 or too short for eight 38 px cards (the launcher's 925×530 window, 462×265) get the compact
  * variant: smaller cards, a smaller preview and one line instead of the description. Since 4.38.0 there are eight
  * looks; compact cards keep their 26 px rows where they fit (462×265 is unchanged) and shrink to 23 px on the
- * lowest windows. Since 4.39.0 there are nine: 462×265 gets 23 px rows, and the lowest windows 17–19 px rows with the
+ * lowest windows. Since 4.39.0 there are nine: 462×265 gets 23 px rows, and the lowest windows 17-19 px rows with the
  * name only (no tagline). Pure arithmetic, unit-tested.
  */
 final class SkinLayout {

@@ -9,11 +9,14 @@ public final class LearnedPatterns {
         public Example(String key,String owner,String direct,String effects,String phase,AdaptationProfile profile){
             this(key,owner,direct,effects,phase,profile,"");
         }
-        public Example{key=bounded(key,256);owner=bounded(owner,128);direct=bounded(direct,128);effects=bounded(effects,256);definition=bounded(definition,256);Objects.requireNonNull(profile);}
+        public Example{key=bounded(key,256);owner=bounded(owner,128);direct=bounded(direct,128);effects=bounded(effects,256);phase=bounded(phase,64);definition=bounded(definition,256);Objects.requireNonNull(profile);}
     }
     public record Match(AdaptationProfile profile,int confidence,int support){}
     private record Votes(AdaptationProfile profile,int count,boolean conflict){}
-    private final Map<String,Example> examples=new LinkedHashMap<>(256,.75F,true);
+    private record Identity(String key, String phase) {
+        static Identity of(Example example) { return new Identity(example.key(), example.phase()); }
+    }
+    private final Map<Identity,Example> examples=new LinkedHashMap<>(256,.75F,true);
     private final Map<String,EnumMap<AdaptationProfile,Integer>> index=new HashMap<>();
     private boolean dirty=true;
     /** Name-derived elements and other learned guesses must not teach themselves. "Some harmful effect" names no category either. */
@@ -22,8 +25,9 @@ public final class LearnedPatterns {
     }
     public void remember(Example example){
         if(example.key().isBlank()||example.owner().isBlank()||!telling(example))return;
-        if(example.equals(examples.get(example.key())))return;
-        examples.put(example.key(),example);dirty=true;
+        var identity = Identity.of(example);
+        if(example.equals(examples.get(identity)))return;
+        examples.put(identity,example);dirty=true;
     }
     /** A definition changed: what was learned from it is no longer known to be true. */
     public void forget(Set<String> keys){
@@ -33,10 +37,20 @@ public final class LearnedPatterns {
     public Match infer(Example query){
         if(query.owner().isBlank()||!telling(query))return null;
         if(dirty){index.clear();for(var e:examples.values())for(String bucket:buckets(e))index.computeIfAbsent(bucket,ignored->new EnumMap<>(AdaptationProfile.class)).merge(e.profile(),1,Integer::sum);dirty=false;}
-        Example self=examples.get(query.key());
+        if (!query.phase().isEmpty() && buckets(query).stream().noneMatch(index::containsKey)) {
+            // Unphased observations may serve as a weaker fallback. Observations from a
+            // different named phase cannot vote for this one.
+            return infer(new Example(query.key(), query.owner(), query.direct(), query.effects(), "", query.profile(), query.definition()), false);
+        }
+        return infer(query, true);
+    }
+    private Match infer(Example query, boolean allowExact) {
+        Example self=examples.get(Identity.of(query));
         if(distinctDelivery(query)){
-            Votes exact=votes(exact(query),self);if(exact.conflict())return null;
-            if(exact.count()>=3)return new Match(exact.profile(),Math.min(80,68+exact.count()*2),exact.count());
+            if (allowExact) {
+                Votes exact=votes(exact(query),self);if(exact.conflict())return null;
+                if(exact.count()>=3)return new Match(exact.profile(),Math.min(80,68+exact.count()*2),exact.count());
+            }
             Votes same=votes(delivery(query),self);if(same.conflict())return null;
             if(same.count()>=2)return new Match(same.profile(),Math.min(78,66+same.count()*2),same.count());
         }
@@ -56,8 +70,8 @@ public final class LearnedPatterns {
     }
     private static List<String> buckets(Example e){return distinctDelivery(e)?List.of(exact(e),delivery(e),owner(e)):List.of(owner(e));}
     private static String exact(Example e){return "exact|"+e.owner()+"|"+e.direct()+"|"+e.effects()+"|"+e.phase();}
-    private static String delivery(Example e){return "delivery|"+e.direct();}
-    private static String owner(Example e){return "owner|"+e.owner();}
+    private static String delivery(Example e){return "delivery|"+e.direct()+"|"+e.phase();}
+    private static String owner(Example e){return "owner|"+e.owner()+"|"+e.phase();}
     /** A vanilla type with a vanilla delivery says nothing of its own: every mod borrows those. */
     private static boolean telling(Example e){return distinctDelivery(e)||!e.key().startsWith("damage:minecraft:");}
     private static boolean distinctDelivery(Example e){

@@ -1,6 +1,7 @@
 package ru.pasha.adaptationwheel.server;
 
 import com.mojang.logging.LogUtils;
+import ru.pasha.adaptationwheel.analysis.LocalModelFiles;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
@@ -24,11 +25,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-/** Starts the managed Windows model with a zero-capability AppContainer token. */
+/** Starts the verified Windows model with a zero-capability AppContainer token. */
 final class WindowsModelSandbox implements AutoCloseable {
     private static final String PROFILE = "AdaptWheel.Qwen";
     private static final int PROFILE_EXISTS = 0x800700B7;
@@ -39,7 +39,7 @@ final class WindowsModelSandbox implements AutoCloseable {
     private static final int FILE_READ_ATTRIBUTES = 0x80;
     private static final int READ_CONTROL_AND_WRITE_DAC = 0x00060000;
     private static final int OPEN_EXISTING = 3;
-    private static final int OPEN_ALWAYS = 4;
+    private static final int SHARE_READ = 1;
     private static final int SHARE_READ_WRITE = 3;
     private static final int OPEN_REPARSE_POINT_AND_DIRECTORY = 0x02200000;
     private static final int TOKEN_QUERY = 8;
@@ -55,78 +55,100 @@ final class WindowsModelSandbox implements AutoCloseable {
 
     private final Path work;
     private final Path socket;
-    private final Path cache;
+    private final SandboxModelFiles files;
+    private final List<HANDLE> held;
     private HANDLE workHandle;
     private HANDLE process;
     private HANDLE job;
     private long pid;
     private boolean closed;
 
-    private WindowsModelSandbox(Path work, Path cache) {
+    private WindowsModelSandbox(Path work, SandboxModelFiles files, List<HANDLE> held) {
         this.work = work;
         this.socket = work.resolve("qwen.sock");
-        this.cache = cache;
+        this.files = files;
+        this.held = held;
     }
 
     Path work() { return work; }
     Path socket() { return socket; }
-    Path cache() { return cache; }
     synchronized long pid() { return pid; }
     synchronized boolean isAlive() {
         return process != null && Kernel32.INSTANCE.WaitForSingleObject(process, 0) == 258;
     }
 
-    static WindowsModelSandbox prepare(Path root, Path runtime, Path model) throws IOException {
-        if (Native.POINTER_SIZE != 8) throw new IOException("The managed model requires 64-bit Windows");
-        Path ownRoot = root.toRealPath();
-        Path libraries = directChild(ownRoot, runtime);
-        Path weights = directChild(ownRoot, model);
-        Pointer sid = profileSid(true);
-        try {
-            // Only read the selected weights and read/execute the runtime. Never share the whole model root.
-            grant(libraries, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
-            try (var files = Files.list(libraries)) {
-                for (Path entry : files.toList()) {
-                    String name = entry.getFileName().toString().toLowerCase(Locale.ROOT);
-                    if (name.endsWith(".dll") || name.equals("llama-server.exe")) {
-                        grant(directChild(libraries, entry), sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
-                    }
-                }
-            }
-            grant(weights, sid, FILE_GENERIC_READ);
+    @FunctionalInterface
+    interface LaunchCheck { void check() throws IOException; }
 
-            Path folder = profileFolder(sid);
-            Files.createDirectories(folder);
-            folder = folder.toRealPath();
-            Path cache = Files.createDirectories(folder.resolve("runtime-state"));
-            cache = directChild(folder, cache);
-            Path work = folder.resolve("aw-" + UUID.randomUUID().toString().substring(0, 8));
-            var sandbox = new WindowsModelSandbox(work, cache);
-            // The Windows AF_UNIX address stores the filesystem path in a 108-byte field.
-            if (sandbox.socket.toString().getBytes(StandardCharsets.UTF_8).length >= 108)
-                throw new IOException("The AppContainer socket path is too long");
-            Files.createDirectory(work);
-            try {
-                // The profile already grants its own package access here. Hold the directory against renames.
-                sandbox.workHandle = openOrdinaryPath(work, FILE_READ_ATTRIBUTES);
-                return sandbox;
-            } catch (IOException | RuntimeException error) {
-                sandbox.close();
-                throw error;
+    static WindowsModelSandbox prepare(SandboxModelFiles files, LaunchCheck allowed) throws IOException {
+        allowed.check();
+        if (Native.POINTER_SIZE != 8) throw new IOException("The local model requires 64-bit Windows");
+        List<HANDLE> held = new ArrayList<>();
+        boolean transferred = false;
+        try {
+            // Pin paths before hashing. Never give the AppContainer access to an alias of someone else's file.
+            hold(held, files.runtime().getParent(), FILE_READ_ATTRIBUTES);
+            int access = READ_CONTROL_AND_WRITE_DAC | FILE_READ_ATTRIBUTES;
+            HANDLE directory = hold(held, files.runtime(), access);
+            List<HANDLE> binaries = new ArrayList<>();
+            for (Path binary : files.binaries()) {
+                // Check the whole distribution, but never grant execution of the other command line tools.
+                boolean needed = binary.equals(files.executable())
+                        || binary.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".dll");
+                HANDLE locked = hold(held, binary, needed ? access | FILE_GENERIC_READ : FILE_GENERIC_READ);
+                if (needed) binaries.add(locked);
             }
+            HANDLE weights = hold(held, files.model(), access | FILE_GENERIC_READ);
+            files.verifyLocked();
+            allowed.check();
+
+            Pointer sid = profileSid(true);
+            try {
+                grant(directory, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+                for (HANDLE binary : binaries) grant(binary, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+                grant(weights, sid, FILE_GENERIC_READ);
+
+                Path folder = profileFolder(sid);
+                Files.createDirectories(folder);
+                LocalModelFiles.requireDirectory(folder);
+                // No inherited environment, writable cache or working directory from an earlier process.
+                Path work = folder.resolve("aw-" + UUID.randomUUID().toString().substring(0, 8));
+                var sandbox = new WindowsModelSandbox(work, files, held);
+                if (sandbox.socket.toString().getBytes(StandardCharsets.UTF_8).length >= 108)
+                    throw new IOException("The AppContainer socket path is too long");
+                Files.createDirectory(work);
+                sandbox.workHandle = openOrdinaryPath(work, FILE_READ_ATTRIBUTES, SHARE_READ_WRITE);
+                transferred = true;
+                return sandbox;
+            } finally { Api.SECURITY.FreeSid(sid); }
         } finally {
-            Api.SECURITY.FreeSid(sid);
+            if (!transferred) held.forEach(WindowsModelSandbox::closeHandle);
         }
     }
 
-    private static Path directChild(Path parent, Path path) throws IOException {
-        Path resolved = path.toRealPath();
-        if (!parent.equals(resolved.getParent()) || Files.isSymbolicLink(path)) throw new IOException("Unexpected model file location");
-        return resolved;
+    private static HANDLE hold(List<HANDLE> held, Path path, int rights) throws IOException {
+        LocalModelFiles.checkInterrupted();
+        HANDLE handle = openOrdinaryPath(path, rights, SHARE_READ);
+        held.add(handle);
+        if (hasExtraLinks(handle)) throw new IOException("A shared NTFS file cannot be used by the model");
+        return handle;
     }
 
-    synchronized void launch(ProcessBuilder builder, Path log) throws IOException {
+    private void checkLaunch(ProcessBuilder builder, Path key, LaunchCheck allowed) throws IOException {
+        allowed.check();
+        files.checkDirectory();
+        if (!files.executable().toString().equals(builder.command().get(0)) || !work.equals(key.getParent())) {
+            throw new IOException("Unexpected sandbox command or key path");
+        }
+        try (var entries = Files.list(work)) {
+            if (!entries.toList().equals(List.of(key))) throw new IOException("Unexpected file in model workspace");
+        }
+        LocalModelFiles.checkInterrupted();
+    }
+
+    synchronized void launch(ProcessBuilder builder, Path key, LaunchCheck allowed) throws IOException {
         if (closed || process != null) throw new IOException("The model sandbox is already in use");
+        checkLaunch(builder, key, allowed);
         Pointer sid = profileSid(false);
         WinBase.PROCESS_INFORMATION child = new WinBase.PROCESS_INFORMATION();
         HANDLE childJob = null;
@@ -139,10 +161,12 @@ final class WindowsModelSandbox implements AutoCloseable {
             limit.basic.activeProcesses = 1;
             limit.write();
             require(Api.PROCESS.SetInformationJobObject(childJob, JOB_EXTENDED_LIMIT_INFORMATION, limit.getPointer(), limit.size()), "SetInformationJobObject");
-            createChild(builder, log, sid, child);
+            checkLaunch(builder, key, allowed);
+            createChild(builder, sid, child);
             require(Api.PROCESS.AssignProcessToJobObject(childJob, child.hProcess), "AssignProcessToJobObject");
             verifyContainer(child.hProcess, sid);
-            if (Api.PROCESS.ResumeThread(child.hThread) == -1) throw nativeFailure("ResumeThread");
+            checkLaunch(builder, key, allowed);
+            if (Api.PROCESS.ResumeThread(child.hThread) != 1) throw nativeFailure("ResumeThread");
             process = child.hProcess;
             job = childJob;
             pid = child.dwProcessId.longValue();
@@ -158,13 +182,15 @@ final class WindowsModelSandbox implements AutoCloseable {
         }
     }
 
-    private void createChild(ProcessBuilder builder, Path log, Pointer sid, WinBase.PROCESS_INFORMATION child) throws IOException {
+    private void createChild(ProcessBuilder builder, Pointer sid, WinBase.PROCESS_INFORMATION child) throws IOException {
         var attributes = new LongByReference();
         Api.PROCESS.InitializeProcThreadAttributeList(null, 2, 0, attributes);
         if (attributes.getValue() <= 0) throw nativeFailure("Size of startup attributes");
         var inheritable = new WinBase.SECURITY_ATTRIBUTES();
         inheritable.bInheritHandle = true;
-        HANDLE output = openLog(log, inheritable);
+        // Never pass a game log or a user-controlled output path to the model.
+        HANDLE output = Kernel32.INSTANCE.CreateFile("NUL", 0x40000000, SHARE_READ_WRITE, inheritable, OPEN_EXISTING, 0x80, null);
+        requireHandle(output, "Open model stdout");
         try {
             HANDLE input = Kernel32.INSTANCE.CreateFile("NUL", 0x80000000, 3, inheritable, 3, 0x80, null);
             try {
@@ -198,24 +224,6 @@ final class WindowsModelSandbox implements AutoCloseable {
                 }
             } finally { closeHandle(input); }
         } finally { closeHandle(output); }
-    }
-
-    private static HANDLE openLog(Path log, WinBase.SECURITY_ATTRIBUTES inheritable) throws IOException {
-        Path absolute = log.toAbsolutePath().normalize();
-        Path path = absolute.getParent().toRealPath().resolve(absolute.getFileName());
-        HANDLE file = Kernel32.INSTANCE.CreateFile(path.toString(), 0x40000000 | FILE_READ_ATTRIBUTES,
-                SHARE_READ_WRITE, inheritable, OPEN_ALWAYS, OPEN_REPARSE_POINT_AND_DIRECTORY, null);
-        requireHandle(file, "Open model log");
-        try {
-            checkOrdinaryPath(file, path);
-            if (hasExtraLinks(file)) throw new IOException("A shared NTFS file cannot be used as the model log");
-            // Validate the actual handle before truncating the old log or inheriting it into the child.
-            require(Api.PROCESS.SetEndOfFile(file), "Reset model log");
-            return file;
-        } catch (IOException | RuntimeException error) {
-            closeHandle(file);
-            throw error;
-        }
     }
 
     private static void verifyContainer(HANDLE process, Pointer sid) throws IOException {
@@ -257,9 +265,9 @@ final class WindowsModelSandbox implements AutoCloseable {
         } finally { Kernel32.INSTANCE.LocalFree(name.getValue()); }
     }
 
-    private static HANDLE openOrdinaryPath(Path path, int rights) throws IOException {
+    private static HANDLE openOrdinaryPath(Path path, int rights, int sharing) throws IOException {
         // Apply ACLs to the checked object handle. A junction or a rename must never widen the grant.
-        HANDLE file = Kernel32.INSTANCE.CreateFile(path.toString(), rights, SHARE_READ_WRITE, null, OPEN_EXISTING,
+        HANDLE file = Kernel32.INSTANCE.CreateFile(path.toString(), rights, sharing, null, OPEN_EXISTING,
                 OPEN_REPARSE_POINT_AND_DIRECTORY, null);
         requireHandle(file, "Open exact model path");
         try {
@@ -285,8 +293,7 @@ final class WindowsModelSandbox implements AutoCloseable {
         }
     }
 
-    private static void grant(Path path, Pointer sid, int mask) throws IOException {
-        HANDLE file = openOrdinaryPath(path, READ_CONTROL_AND_WRITE_DAC | FILE_READ_ATTRIBUTES);
+    private static void grant(HANDLE file, Pointer sid, int mask) throws IOException {
         var dacl = new PointerByReference();
         var descriptor = new PointerByReference();
         try {
@@ -305,14 +312,7 @@ final class WindowsModelSandbox implements AutoCloseable {
             } finally { Kernel32.INSTANCE.LocalFree(replacement.getValue()); }
         } finally {
             if (descriptor.getValue() != null) Kernel32.INSTANCE.LocalFree(descriptor.getValue());
-            closeHandle(file);
         }
-    }
-
-    static boolean hasExtraLinks(Path path) throws IOException {
-        HANDLE file = openOrdinaryPath(path, FILE_READ_ATTRIBUTES);
-        try { return hasExtraLinks(file); }
-        finally { closeHandle(file); }
     }
 
     private static boolean hasExtraLinks(HANDLE file) throws IOException {
@@ -380,6 +380,7 @@ final class WindowsModelSandbox implements AutoCloseable {
         process = null;
         job = null;
         if (child == null) {
+            held.forEach(WindowsModelSandbox::closeHandle);
             removeWork();
             return;
         }
@@ -387,7 +388,10 @@ final class WindowsModelSandbox implements AutoCloseable {
             try {
                 if (Kernel32.INSTANCE.WaitForSingleObject(child, 3_000) == 0) removeWork();
                 else { closeHandle(workHandle); workHandle = null; }
-            } finally { closeHandle(child); }
+            } finally {
+                closeHandle(child);
+                held.forEach(WindowsModelSandbox::closeHandle);
+            }
         }, "Adaptation-model-sandbox-cleanup");
         cleanup.setDaemon(true);
         cleanup.start();
@@ -406,10 +410,19 @@ final class WindowsModelSandbox implements AutoCloseable {
         }
     }
 
+    static Path systemDirectory() {
+        char[] path = new char[4096];
+        int length = Api.PROCESS.GetSystemDirectoryW(path, path.length);
+        if (length <= 0 || length >= path.length) throw new IllegalStateException("Windows system directory unavailable");
+        Path system = Path.of(new String(path, 0, length));
+        if (!system.isAbsolute() || system.getParent() == null) throw new IllegalStateException("Invalid Windows system directory");
+        return system;
+    }
+
     private static final class Api {
         private static final ProcessApi PROCESS = Native.load("kernel32", ProcessApi.class);
-        private static final ProfileApi PROFILE = Native.load("userenv", ProfileApi.class);
-        private static final SecurityApi SECURITY = Native.load("advapi32", SecurityApi.class);
+        private static final ProfileApi PROFILE = Native.load(systemDirectory().resolve("userenv.dll").toString(), ProfileApi.class);
+        private static final SecurityApi SECURITY = Native.load(systemDirectory().resolve("advapi32.dll").toString(), SecurityApi.class);
     }
 
     public interface ProcessApi extends StdCallLibrary {
@@ -421,7 +434,7 @@ final class WindowsModelSandbox implements AutoCloseable {
         boolean AssignProcessToJobObject(HANDLE job, HANDLE process);
         int ResumeThread(HANDLE thread);
         int GetFinalPathNameByHandleW(HANDLE file, char[] name, int capacity, int flags);
-        boolean SetEndOfFile(HANDLE file);
+        int GetSystemDirectoryW(char[] buffer, int capacity);
         boolean CreateProcessW(WString executable, char[] command, Pointer processAttributes, Pointer threadAttributes,
                                boolean inherit, int flags, Pointer environment, WString directory, Startup startup,
                                WinBase.PROCESS_INFORMATION child);

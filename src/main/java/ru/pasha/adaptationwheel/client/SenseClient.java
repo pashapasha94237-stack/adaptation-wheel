@@ -18,8 +18,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.FogRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.material.FogType;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -46,11 +44,10 @@ import ru.pasha.adaptationwheel.server.SenseAdaptations;
 @Mod.EventBusSubscriber(modid=AdaptationWheel.MOD_ID,value=Dist.CLIENT)
 public final class SenseClient {
     private static final float[] WATER_SCALE={1,1.25F,1.5F,2,3},LAVA_END={0,5,8,12,20};
-    private static final double[] REVEAL_RADIUS={0,4,8,16,32};
     private static volatile boolean wanted,onBattery,oshiBroken;
     private static volatile int charge=-1;
     private static Thread poller;
-    private static int murky,lava,unseen,ticks,failures;
+    private static int murky,lava,ticks,failures;
     private static boolean lavaSafe,warned,parked,recovered;
     private static Screen lastScreen;
     private static String hud="",lastRecord="";
@@ -64,15 +61,6 @@ public final class SenseClient {
     /** True while the battery adaptation holds the render distance down (memory pressure must not cut on top of it). */
     static boolean distanceCut(){return DISTANCE.applied()>=0;}
 
-    /** Coremod hook of Minecraft.shouldEntityAppearGlowing: invisible mobs near the wearer are outlined. */
-    public static boolean revealed(Entity e){
-        int stage=unseen;if(stage<=0)return false;
-        try{
-            if(!(e instanceof Mob)||!e.isInvisible())return false;
-            var player=Minecraft.getInstance().player;
-            return player!=null&&e.distanceToSqr(player)<=REVEAL_RADIUS[stage]*REVEAL_RADIUS[stage];
-        }catch(RuntimeException|LinkageError ignored){return false;}
-    }
 
     @SubscribeEvent(priority=EventPriority.LOW,receiveCanceled=true) public static void fog(ViewportEvent.RenderFog e){
         try{
@@ -102,10 +90,12 @@ public final class SenseClient {
         var player=mc.player;
         if(player==null||mc.level==null){off();return;}
         ticks++;
-        murky=level(MetaMechanic.MURKY);lava=level(MetaMechanic.LAVA_SIGHT);unseen=level(MetaMechanic.UNSEEN);
+        murky=level(MetaMechanic.MURKY);lava=level(MetaMechanic.LAVA_SIGHT);
         if(lava>0){if(ticks%10==0)lavaSafe=harmless(player);}else lavaSafe=false;
-        boolean battery=MetaClient.active(MetaMechanic.BATTERY);
-        wanted=battery;if(battery)ensurePoller();
+        boolean battery=MetaClient.active(MetaMechanic.BATTERY)&&MetaClient.canReport(MetaMechanic.BATTERY);
+        wanted=battery;
+        if(battery)ensurePoller();
+        else{onBattery=false;charge=-1;}
         boolean on=battery&&onBattery;
         int stage=on?MetaClient.stage(MetaMechanic.BATTERY):0;
         if(on&&ticks%20==0)MetaClient.report(MetaMechanic.BATTERY);
@@ -149,9 +139,9 @@ public final class SenseClient {
     /** Gives back exactly what this class changed and forgets the session. */
     private static void off(){
         try{FPS.end();DISTANCE.end();sync(Minecraft.getInstance());}catch(RuntimeException|LinkageError error){fail(error);}
-        murky=lava=unseen=0;lavaSafe=false;wanted=false;onBattery=false;charge=-1;hud="";lastScreen=null;parked=false;ticks=0;
+        murky=lava=0;lavaSafe=false;wanted=false;onBattery=false;charge=-1;hud="";lastScreen=null;parked=false;ticks=0;
     }
-    private static void fail(Throwable error){if(!warned){warned=true;LogUtils.getLogger().warn("Sense adaptations failed; they stay quiet from now on",error);}}
+    private static void fail(Throwable error){if(!warned){warned=true;LogUtils.getLogger().warn("Sense adaptations disabled after a failure ({})",error.getClass().getSimpleName());}}
 
     private static OptionKnob knob(Supplier<OptionInstance<Integer>> option){return new OptionKnob(()->option.get().get(),v->option.get().set(v));}
     /**
@@ -204,10 +194,9 @@ public final class SenseClient {
     }
     private static void poll(){
         try{
-            int fake=SenseAdaptations.fakeCharge(System.getProperty("adaptationwheel.fakeBattery"));
-            if(fake>=0){charge=fake;onBattery=true;return;}
             if(oshiBroken){onBattery=false;return;}
             int[] reading=Oshi.read();
+            if(!wanted)return; // Consent or the active world may have changed during the native call.
             charge=reading[1];onBattery=reading[0]==1;failures=0;
         }catch(Throwable error){
             // A desktop, a missing native library, a locked-down system: stay "plugged in" and give up after three tries.

@@ -4,13 +4,16 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** The server thread owns the queue and cache. The worker receives only a batch's question. */
 final class LocalModelQueue<K, W> {
     private static final int MAX_QUESTIONS = 16, MAX_WAITERS = 16, MAX_CACHE = 256;
-    private static final long WAIT_NANOS = 8_000_000_000L;
+    private static final long ENDPOINT_WAIT_NANOS = TimeUnit.SECONDS.toNanos(8);
+    // Budget one cold start, a full generation, backoff and local file verification.
+    private static final long INSTALLED_WAIT_NANOS = TimeUnit.SECONDS.toNanos(150);
     private static final long YES_NANOS = 300_000_000_000L, NO_NANOS = 60_000_000_000L;
 
     private record Answer(boolean confirmed, long expiresAt) {}
@@ -51,7 +54,7 @@ final class LocalModelQueue<K, W> {
     private Batch<K, W> active;
     private long requests, hits, joined, errors, skipped;
 
-    void offer(K key, W waiter, Consumer<Boolean> answer, long now) {
+    void offer(K key, W waiter, Consumer<Boolean> answer, long now, boolean installed) {
         Answer stored = cache.get(key);
         if (stored != null) {
             if (now - stored.expiresAt() < 0) {
@@ -74,7 +77,7 @@ final class LocalModelQueue<K, W> {
             skipped++;
             answer.accept(null);
         } else {
-            batch = new Batch<>(key, now + WAIT_NANOS);
+            batch = new Batch<>(key, now + (installed ? INSTALLED_WAIT_NANOS : ENDPOINT_WAIT_NANOS));
             batch.waiters.put(waiter, answer);
             waiting.put(key, batch);
         }
@@ -83,7 +86,7 @@ final class LocalModelQueue<K, W> {
     void expire(long now) {
         for (Iterator<Batch<K, W>> iter = waiting.values().iterator(); iter.hasNext();) {
             Batch<K, W> batch = iter.next();
-            if (now - batch.expiresAt < 0) break;
+            if (now - batch.expiresAt < 0) continue;
             iter.remove();
             skipped += batch.waiters.size();
             batch.reply(null);

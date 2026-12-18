@@ -22,7 +22,6 @@ import ru.pasha.adaptationwheel.WheelSettings.Change;
 import ru.pasha.adaptationwheel.WheelSettings.Result;
 import ru.pasha.adaptationwheel.WheelSettings.Scope;
 import ru.pasha.adaptationwheel.analysis.LocalModelInstaller;
-import ru.pasha.adaptationwheel.analysis.LocalModelInstaller.Phase;
 import ru.pasha.adaptationwheel.core.LearningMode;
 import ru.pasha.adaptationwheel.core.LocalModelProfile;
 import ru.pasha.adaptationwheel.net.LearningNetwork;
@@ -40,7 +39,6 @@ import static ru.pasha.adaptationwheel.client.WheelUi.*;
  */
 public final class LearningScreen extends Screen implements AdaptationScreen.Child {
     private static final String KEY = "learning.adaptationwheel.";
-    private static final String MODEL_KEY = "gui.adaptationwheel.options.local_model.";
     private static final int PICK = 0xFF2A2330, PICK_HOT = 0xFF342C39, STRIP = 0xFF3A2418, KEY_BG = 0xFF2C2632,
             KEY_EDGE = 0xFF4A4050, CHIP = 0xFF282A26, NOW = 0xFF34392F;
     /** 9×9 icons of the knowledge sources: the prepared base, the player's fights, the mods' definitions. */
@@ -79,9 +77,9 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
     private boolean keyboard;
     private String signature;
     private LearningMode shownMode;
-    private Flat experimentButton;
+    private Flat experimentButton, modelFiles;
     private Component experimentTip;
-    private Component experimentDownload;
+    private Component modelStatus;
     private Result experimentResult;
 
     public LearningScreen(Screen parent) {
@@ -103,6 +101,12 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
         addRenderableWidget(new Flat(layout.buttonX, layout.buttonY, layout.buttonW, layout.buttonH, Component.translatable("gui.back"), b -> onClose()));
         experimentButton = addRenderableWidget(new Flat(layout.experimentButtonX, layout.experimentButtonY,
                 layout.experimentButtonW, 16, tr("experiment.enable"), b -> toggleExperiment()));
+        modelFiles = addRenderableWidget(new Flat(layout.modelFilesX, layout.buttonY, layout.modelFilesW,
+                layout.buttonH, tr("experiment.files"), b -> {
+                    if (!experimentSaving() && LearningConfig.SPEC.isLoaded())
+                        LocalModelNotice.showFiles(this, LearningConfig.DEEP_MODEL_PROFILE.get(), true);
+                }));
+        modelFiles.setTooltip(Tooltip.create(Component.translatable("gui.adaptationwheel.options.local_model.hint")));
         experimentTip = null;
         updateExperiment();
         signature = null; refresh = 0;
@@ -150,8 +154,13 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
         experimentButton.active = editable && !saving;
         experimentButton.setMessage(saving ? Component.translatable("gui.adaptationwheel.options.saving")
                 : tr(enabled ? "experiment.disable" : "experiment.enable"));
-        experimentDownload = experimentDownloadStatus();
+        modelFiles.visible = experimentAvailable() && LocalModelNotice.ownsIntegratedWorld(minecraft);
+        modelFiles.active = modelFiles.visible && !saving;
+        modelStatus = modelFiles.visible && LocalModelNotice.enabled()
+                ? LocalModelNotice.status(LocalModelInstaller.snapshot(LearningConfig.DEEP_MODEL_PROFILE.get()).phase()) : null;
         var tooltip = tr("experiment.title").copy().append("\n").append(tr("experiment.tooltip"));
+        if (modelFiles.visible) tooltip.append("\n").append(tr("experiment.owner"));
+        if (modelStatus != null) tooltip.append("\n").append(LearningConfig.DEEP_MODEL_PROFILE.get().label).append(" · ").append(modelStatus);
         if (hasRemoteConnection()) tooltip.append("\n").append(tr("experiment.hosted"));
         if (!editable) tooltip.append("\n").append(tr("experiment.server"));
         if (experimentResult != null) tooltip.append("\n").append(experimentError());
@@ -165,33 +174,15 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
         return Component.translatable("gui.adaptationwheel.options.result." + experimentResult.name().toLowerCase(Locale.ROOT));
     }
 
-    private Component experimentDownloadStatus() {
-        if (!LearningConfig.SPEC.isLoaded() || !LocalModelNotice.ownsIntegratedWorld(minecraft)) return null;
-        var snapshot = LocalModelInstaller.snapshot(LearningConfig.DEEP_MODEL_PROFILE.get());
-        Phase phase = snapshot.phase();
-        if (phase == Phase.IDLE || phase == Phase.READY || phase == Phase.UNSUPPORTED) return null;
-        Component label = Component.translatable(MODEL_KEY + "phase." + phase.name().toLowerCase(Locale.ROOT));
-        if ((phase == Phase.RUNTIME || phase == Phase.MODEL || phase == Phase.PAUSED) && snapshot.total() > 0) {
-            long percent = Math.max(0, Math.min(100, Math.round(100.0 * snapshot.bytes() / snapshot.total())));
-            return Component.translatable(MODEL_KEY + "progress", label, percent);
-        }
-        return label;
-    }
-
     private void toggleExperiment() {
         if (experimentSaving() || !canEditExperiment()) return;
         boolean enabled = LearningConfig.DEEP_REVIEW.get();
         var profile = LearningConfig.DEEP_MODEL_PROFILE.get();
         var connection = minecraft.getConnection();
-        if (!enabled && LocalModelNotice.shouldDownload(minecraft, true, LearningConfig.NEURAL_ENABLED.get(),
-                LearningConfig.DEEP_INSTALLED_MODEL.get(), profile)) {
-            LocalModelNotice.askDownload(this, profile, approved -> {
-                if (approved && minecraft.screen == this && minecraft.getConnection() == connection)
-                    saveExperiment(false, profile);
-            });
-        } else {
-            saveExperiment(enabled, null);
-        }
+        LocalModelNotice.applyWithConsent(this, !enabled, LearningConfig.NEURAL_ENABLED.get(),
+                LearningConfig.DEEP_INSTALLED_MODEL.get(), profile, approved -> {
+                    if (minecraft.screen == this && minecraft.getConnection() == connection) saveExperiment(enabled, approved);
+                });
     }
 
     private void saveExperiment(boolean before, LocalModelProfile approvedProfile) {
@@ -220,7 +211,7 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
         if (pending == null || pending.id() != id || !pending.matches(mc.getConnection())) return;
         pendingExperiment = null;
         if (result == Result.SAVED)
-            LocalModelNotice.installIfEnabled(mc, pending.approvedProfile());
+            LocalModelNotice.checkIfEnabled(mc, pending.approvedProfile());
         if (mc.screen instanceof LearningScreen learning) {
             learning.experimentResult = result == Result.SAVED ? null : result;
             learning.updateExperiment();
@@ -242,15 +233,20 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
     private static boolean current(LearningNetwork.State state, LearningMode mode) { return state != null && state.mode() == mode; }
 
     /** «наблюдений в боях» / «наблюдения в боях» / «наблюдение в боях» after {@code value}. */
+    static String pluralSuffix(int value) {
+        String language = Minecraft.getInstance().getLanguageManager().getSelected();
+        return LearningLayout.plural(value, language).name().toLowerCase(Locale.ROOT);
+    }
+
     private static String counted(String key, int value) {
-        return tr(key + "." + LearningLayout.plural(value).name().toLowerCase(Locale.ROOT)).getString();
+        return tr(key + "." + pluralSuffix(value)).getString();
     }
 
     /** Values and labels of the four number tiles; {@code small} uses the compact tiles' short labels. */
     private static String[][] numbers(LearningNetwork.State state, boolean small) {
         String suffix = small ? ".short" : "";
         return new String[][]{
-                {state.pretrained() ? LearningLayout.group(state.seedFacts()) : "—", tr((state.pretrained() ? "tile.seeds" : "tile.seeds.none") + suffix).getString()},
+                {state.pretrained() ? LearningLayout.group(state.seedFacts()) : "-", tr((state.pretrained() ? "tile.seeds" : "tile.seeds.none") + suffix).getString()},
                 {LearningLayout.group(state.learnedFacts()), tr("tile.learned" + suffix).getString()},
                 {LearningLayout.group(state.observations()), counted("tile.observations" + suffix, state.observations())},
                 {LearningLayout.group(state.contradictions()), counted("tile.contradictions" + suffix, state.contradictions())},
@@ -354,10 +350,10 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
         boolean enabled = available && LearningConfig.DEEP_REVIEW.get();
         Component status = tr(!available ? "experiment.unavailable" : enabled ? "experiment.on" : "experiment.off");
         LearningLayout l = layout;
-        if (experimentDownload != null && !l.compact)
-            status = status.copy().append(" · ").append(experimentDownload);
-        else if (experimentResult != null)
+        if (experimentResult != null)
             status = status.copy().append(" · ").append(experimentError());
+        else if (modelStatus != null && !l.compact)
+            status = status.copy().append(" · ").append(modelStatus);
         int besideButton = l.experimentButtonX - l.experimentX - 6;
         int titleWidth = l.compact ? l.experimentW : besideButton;
         int statusWidth = l.compact ? besideButton : l.experimentW;
@@ -370,8 +366,8 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
         g.pose().popPose();
         g.drawString(font, fit(font, status.getString(), statusWidth), l.experimentX, l.experimentStatusY,
                 experimentResult != null ? WARN : enabled ? GOOD : MUTED, false);
-        if (l.compact && experimentDownload != null)
-            g.drawString(font, fit(font, experimentDownload.getString(), l.experimentW), l.experimentX, l.experimentStatusY + 12, TEXT, false);
+        if (l.compact && modelStatus != null)
+            g.drawString(font, fit(font, modelStatus.getString(), l.experimentW), l.experimentX, l.experimentStatusY + 12, TEXT, false);
     }
 
     /** Title on the left, «Сейчас: …» on the right as in the mock-up. */
@@ -541,10 +537,12 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
     }
 
     private void hints(GuiGraphics g, String key) {
+        int room = layout.hintsWidth(modelFiles.visible);
         if (layout.compact) {
-            g.drawString(font, fit(font, tr(key).getString(), layout.hintsWidth()), layout.hintsX, layout.hintsY, FAINT, false);
+            g.drawString(font, fit(font, tr(key).getString(), room), layout.hintsX, layout.hintsY, FAINT, false);
         } else {
-            var lines = font.split(tr(key), layout.hintsWidth());
+            var lines = font.split(tr(key), room);
+            if (lines.size() > 2 && modelFiles.visible) lines = font.split(tr("experiment.keys"), room);
             for (int i = 0; i < Math.min(2, lines.size()); i++)
                 g.drawString(font, lines.get(i), layout.hintsX, layout.hintsY + i * 10, FAINT, false);
         }
@@ -617,16 +615,17 @@ public final class LearningScreen extends Screen implements AdaptationScreen.Chi
     @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
         if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_BACKSPACE || ClientEvents.MENU.matches(key, scanCode)) { onClose(); return true; }
         boolean activate = key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE;
-        if (activate && getFocused() == experimentButton) return super.keyPressed(key, scanCode, modifiers);
+        boolean actionFocused = getFocused() == experimentButton || getFocused() == modelFiles;
+        if (activate && actionFocused) return super.keyPressed(key, scanCode, modifiers);
         for (int i = 0; i < LearningLayout.MODES; i++)
             if (key == GLFW.GLFW_KEY_1 + i || key == GLFW.GLFW_KEY_KP_1 + i) {
-                if (getFocused() == experimentButton) setFocused(null);
+                if (actionFocused) setFocused(null);
                 keyboard = true; choose(i); return true;
             }
         boolean across = key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT;
         boolean down = key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN;
         if (across || down && layout.compact) {
-            if (getFocused() == experimentButton) setFocused(null);
+            if (actionFocused) setFocused(null);
             int start = cursor >= 0 ? cursor : LearningConfig.defaultMode().ordinal();
             cursor = keyboard || layout.compact ? LearningLayout.step(start, key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_UP ? -1 : 1) : start;
             keyboard = true; return true;

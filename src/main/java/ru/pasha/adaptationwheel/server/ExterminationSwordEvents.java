@@ -10,6 +10,7 @@ import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +23,7 @@ import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import ru.pasha.adaptationwheel.AdaptationWheel;
@@ -125,15 +127,38 @@ public final class ExterminationSwordEvents {
     public static void parryAdaptedMelee(LivingAttackEvent event) {
         if(event.getAmount()<=0 || !(event.getEntity() instanceof ServerPlayer player) || !meleeSource(event.getSource())
                 || !(event.getSource().getDirectEntity() instanceof LivingEntity attacker)
-                || event.getSource().getEntity()!=attacker || !learnedGuard(player,attacker))return;
+                || event.getSource().getEntity()!=attacker)return;
+        if (parryFromFront(player, attacker, false)) event.setCanceled(true);
+    }
+
+    /** Called only by the vanilla SonicBoom impact, before hurt and its separate push. */
+    public static boolean parryWardenWave(Warden warden, LivingEntity target) {
+        return warden.getType() == EntityType.WARDEN && target instanceof ServerPlayer player
+                && parryFromFront(player, warden, true);
+    }
+
+    @SubscribeEvent
+    public static void sonicReturns(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) SonicReturn.tick(event.getServer());
+    }
+
+    @SubscribeEvent
+    public static void clearSonicReturns(ServerStoppedEvent event) {
+        SonicReturn.clear();
+    }
+
+    private static boolean parryFromFront(ServerPlayer player, LivingEntity attacker, boolean sonicWave) {
+        if (!learnedGuard(player,attacker)) return false;
         Vec3 incoming=attacker.position().subtract(player.position()).multiply(1,0,1);
-        if(incoming.lengthSqr()<1.0E-6 || Vec3.directionFromRotation(0,player.getYRot()).dot(incoming.normalize())<0.15)return;
-        event.setCanceled(true);
+        if(incoming.lengthSqr()<1.0E-6 || Vec3.directionFromRotation(0,player.getYRot()).dot(incoming.normalize())<0.15)return false;
+        // Capture the aim while the blade is still raised, even on its last durability.
+        if (sonicWave && attacker instanceof Warden warden) SonicReturn.launch(player, warden);
         spendParryDurability(player);
         AdaptationEvents.recordExposure(player,DamageCategories.forEntity(attacker),DamageCategories.boss(attacker));
         Vec3 sparks=player.getEyePosition().add(incoming.normalize().scale(0.7));
         player.serverLevel().sendParticles(ParticleTypes.CRIT,sparks.x,sparks.y-0.2,sparks.z,12,0.18,0.18,0.18,0.06);
         player.serverLevel().playSound(null,player.blockPosition(),SoundEvents.SHIELD_BLOCK,SoundSource.PLAYERS,0.9F,1.25F);
+        return true;
     }
 
     @SubscribeEvent(priority=EventPriority.HIGH)
@@ -147,7 +172,8 @@ public final class ExterminationSwordEvents {
         String key=DamageCategories.forEntity(attacker);
         AdaptationEvents.recordExposure(player,key,DamageCategories.boss(attacker));
         spendParryDurability(player);
-        player.serverLevel().sendParticles(ParticleTypes.CRIT,point.x,point.y,point.z,4,.03,.03,.03,.01);
+        var glint = new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(1F,.86F,.5F), .45F);
+        player.serverLevel().sendParticles(glint,point.x,point.y,point.z,4,.035,.035,.035,.01);
         player.serverLevel().playSound(null,point.x,point.y,point.z,SoundEvents.SHIELD_BLOCK,SoundSource.PLAYERS,.7F,1.5F);
     }
 

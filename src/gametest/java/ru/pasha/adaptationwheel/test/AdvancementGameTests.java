@@ -214,7 +214,7 @@ public final class AdvancementGameTests {
         AdaptationEvents.state(p).hit(Z,true);advanceTo(h,p,Z,5);
         check(h,WorldSlash.unlocked(p)&&!done(p,SLASH),"Stage V of a boss did not unlock World Slash, or already gave its advancement");
         WorldSlash.cast(p,sword,InteractionHand.MAIN_HAND);
-        check(h,done(p,SLASH)&&p.getCooldowns().isOnCooldown(sword.getItem()),"A real World Slash did not give its advancement");
+        check(h,done(p,SLASH)&&WorldSlash.remainingCooldown(p)==WorldSlash.COOLDOWN,"A real World Slash did not give its advancement");
         int wear=sword.getDamageValue();
         WorldSlash.cast(p,sword,InteractionHand.MAIN_HAND);
         check(h,sword.getDamageValue()==wear&&done(p,SLASH),"A World Slash on cooldown still cut");

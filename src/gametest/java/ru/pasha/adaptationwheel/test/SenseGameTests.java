@@ -83,7 +83,7 @@ public final class SenseGameTests {
         hidden.discard();seen.discard();skeleton.discard();h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=60)
-    public static void batteryReportStartsAdaptationAndTestPropertyParses(GameTestHelper h) {
+    public static void batteryReportRequiresWheelAndDischargingPowerSource(GameTestHelper h) {
         // MetaNetwork routes the client's "laptop_battery" action to MetaServer.expose.
         var p=player(h);MetaServer.expose(p,MetaMechanic.BATTERY);
         check(h,AdaptationEvents.state(p).pending().containsKey(MetaMechanic.BATTERY.key),"A battery report did not start the adaptation");
@@ -92,9 +92,6 @@ public final class SenseGameTests {
         var off=player(h);learn(off,MetaMechanic.BATTERY.key,AdaptationProfile.ENVIRONMENT,1);AdaptationEvents.state(off).clearPending();AdaptationEvents.state(off).setCategoryEnabled(MetaMechanic.BATTERY.key,false);
         MetaServer.expose(off,MetaMechanic.BATTERY);
         check(h,!AdaptationEvents.state(off).pending().containsKey(MetaMechanic.BATTERY.key),"A disabled battery entry kept learning");
-        check(h,SenseAdaptations.fakeCharge("37")==37&&SenseAdaptations.fakeCharge(" 12.4 ")==12,"The fake battery property is not read as a percentage");
-        check(h,SenseAdaptations.fakeCharge("250")==100&&SenseAdaptations.fakeCharge("-3")==0,"The fake battery charge is not clamped to 0..100");
-        check(h,SenseAdaptations.fakeCharge(null)==-1&&SenseAdaptations.fakeCharge("")==-1&&SenseAdaptations.fakeCharge("abc")==-1&&SenseAdaptations.fakeCharge("NaN")==-1,"An absent or invalid fake battery value counted");
         check(h,SenseAdaptations.runsOnBattery(false,true)&&!SenseAdaptations.runsOnBattery(true,true)&&!SenseAdaptations.runsOnBattery(false,false)&&!SenseAdaptations.runsOnBattery(true,false),
             "Only a discharge off the mains is running on battery");
         h.succeed();

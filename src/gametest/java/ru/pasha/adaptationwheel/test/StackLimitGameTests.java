@@ -9,6 +9,7 @@ import net.minecraft.gametest.framework.*;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
@@ -21,6 +22,12 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.item.ItemTossEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.gametest.*;
 import ru.pasha.adaptationwheel.AdaptationWheel;
 import ru.pasha.adaptationwheel.StackLimits;
@@ -101,12 +108,168 @@ public final class StackLimitGameTests {
         check(h,(!wheel.hasTag()||!wheel.getTag().contains("AdaptationPocket"))&&InventoryPressure.returnPocket(p)==0,"The pocket could be returned twice");
         var full=player(h);var inv=full.getInventory();
         for(int i=0;i<36;i++)inv.setItem(i,new ItemStack(Items.IRON_SWORD));
-        ItemStack carried=new ItemStack(AdaptationWheel.WHEEL.get());carried.getOrCreateTag().put("AdaptationPocket",pocket(new ItemStack(Items.EMERALD,5)));
-        full.setItemSlot(EquipmentSlot.HEAD,ItemStack.EMPTY);inv.setItem(40,carried);
-        check(h,InventoryPressure.returnPocket(full)==5,"A wheel held in the offhand kept its pocket");
-        int dropped=0;for(var e:h.getLevel().getEntitiesOfClass(ItemEntity.class,full.getBoundingBox().inflate(4)))if(e.getItem().is(Items.EMERALD))dropped+=e.getItem().getCount();
-        check(h,dropped==5,"Items that did not fit were lost instead of dropped: "+dropped);
+        var carried = full.getItemBySlot(EquipmentSlot.HEAD);
+        full.setItemSlot(EquipmentSlot.HEAD,ItemStack.EMPTY);
+        var saved = pocket(new ItemStack(Items.EMERALD,5));
+        carried.getOrCreateTag().put("AdaptationPocket",saved.copy());
+        full.setItemSlot(EquipmentSlot.OFFHAND,carried);
+        check(h,InventoryPressure.returnPocket(full)==0 && saved.equals(carried.getOrCreateTag().get("AdaptationPocket")),
+                "A full inventory must leave the entire offhand pocket on the wheel");
+        inv.removeItemNoUpdate(7);
+        retry(full);
+        retry(full);
+        check(h,inv.getItem(7).is(Items.EMERALD) && count(full,Items.EMERALD)==5
+                && !carried.getOrCreateTag().contains("AdaptationPocket"),
+                "A wheel that is not worn must deliver the pocket once when a slot opens");
         h.succeed();
+    }
+
+    @GameTest(template="empty",batch="death_retention")
+    public static void legacyPocketOverflowWaitsForRoomWithoutTossing(GameTestHelper h) {
+        for (GameType mode : new GameType[] {GameType.SURVIVAL, GameType.CREATIVE}) {
+            var p = player(h);
+            p.setGameMode(mode);
+            p.setPos(net.minecraft.world.phys.Vec3.atCenterOf(h.absolutePos(new net.minecraft.core.BlockPos(1,2,1))));
+            var inv = p.getInventory();
+            for (int i=0; i<36; i++) inv.setItem(i,new ItemStack(Items.COBBLESTONE,64));
+            var diamonds = new ItemStack(Items.DIAMOND,5);
+            diamonds.getOrCreateTag().putUUID("PocketOwner",p.getUUID());
+            inv.setItem(0,diamonds.copyWithCount(63));
+            var wheel = p.getItemBySlot(EquipmentSlot.HEAD);
+            var emeralds = new ItemStack(Items.EMERALD,2);
+            wheel.getOrCreateTag().put("AdaptationPocket",pocket(emeralds, diamonds));
+            var listener = new PocketToss(p);
+            MinecraftForge.EVENT_BUS.register(listener);
+            try {
+                check(h,InventoryPressure.returnPocket(p)==1 && inv.getItem(0).getCount()==64,
+                        "A blocked first record must allow a later partial merge in "+mode);
+                var expected = pocket(emeralds, diamonds.copyWithCount(4));
+                check(h,InventoryPressure.returnPocket(p)==0 && expected.equals(wheel.getOrCreateTag().get("AdaptationPocket")),
+                        "A full retry must preserve counts, slots and item tags in "+mode);
+
+                wheel = ItemStack.of(wheel.save(new CompoundTag()));
+                p.setItemSlot(EquipmentSlot.HEAD,wheel);
+                inv.removeItemNoUpdate(1);
+                retry(p);
+                var remaining = wheel.getOrCreateTag().getCompound("AdaptationPocket").getList("Items",Tag.TAG_COMPOUND);
+                check(h,ItemStack.matches(inv.getItem(1),emeralds) && remaining.size()==1
+                        && remaining.getCompound(0).equals(expected.getList("Items",Tag.TAG_COMPOUND).getCompound(1)),
+                        "Reload and removal of the first record must preserve the second record in "+mode);
+                inv.removeItemNoUpdate(2);
+                retry(p);
+                retry(p);
+                check(h,ItemStack.matches(inv.getItem(2),diamonds.copyWithCount(4)) && count(p,Items.DIAMOND)==68
+                        && count(p,Items.EMERALD)==2 && !wheel.getOrCreateTag().contains("AdaptationPocket"),
+                        "Retry must deliver the exact tagged remainder once in "+mode);
+                check(h,listener.tosses==0 && h.getLevel().getEntitiesOfClass(ItemEntity.class,p.getBoundingBox().inflate(4),
+                        e -> ItemStack.isSameItemSameTags(diamonds,e.getItem())).isEmpty(),
+                        "Pocket recovery must never toss items or create a ground stack in "+mode);
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(listener);
+            }
+        }
+        h.succeed();
+    }
+
+    public static final class PocketToss {
+        private final ServerPlayer player;
+        int tosses;
+
+        PocketToss(ServerPlayer player) {
+            this.player = player;
+        }
+
+        @SubscribeEvent public void onToss(ItemTossEvent event) {
+            if (event.getPlayer() == player) tosses++;
+        }
+    }
+
+    @GameTest(template="empty")
+    public static void legacyPocketKeepsUnknownRecordsAndWideCounts(GameTestHelper h) {
+        var p = player(h);
+        var inv = p.getInventory();
+        for (int i=0; i<36; i++) inv.setItem(i,new ItemStack(Items.COBBLESTONE,64));
+        inv.setItem(0,new ItemStack(Items.GOLD_INGOT,63));
+        var saved = pocket(new ItemStack(Items.STICK),new ItemStack(Items.GOLD_INGOT,130));
+        var unknown = saved.getList("Items",Tag.TAG_COMPOUND).getCompound(0);
+        unknown.putString("id","wheel_audit_missing:temporary_item");
+        var caps = new CompoundTag();
+        caps.putByteArray("wheel_audit_missing:data",new byte[] {1,0,-1});
+        unknown.put("ForgeCaps",caps);
+        var expected = unknown.copy();
+        var wheel = p.getItemBySlot(EquipmentSlot.HEAD);
+        wheel.getOrCreateTag().put("AdaptationPocket",saved);
+        check(h,InventoryPressure.returnPocket(p)==1,"An unknown item must not block a partial merge");
+        var records = wheel.getOrCreateTag().getCompound("AdaptationPocket").getList("Items",Tag.TAG_COMPOUND);
+        check(h,records.size()==2 && records.getCompound(0).equals(expected)
+                && records.getCompound(1).get("Count") instanceof IntTag && records.getCompound(1).getInt("Count")==129,
+                "The unreadable record and the full-width remainder must survive a partial return");
+        inv.removeItemNoUpdate(1);
+        inv.removeItemNoUpdate(2);
+        inv.removeItemNoUpdate(3);
+        retry(p);
+        retry(p);
+        records = wheel.getOrCreateTag().getCompound("AdaptationPocket").getList("Items",Tag.TAG_COMPOUND);
+        check(h,count(p,Items.GOLD_INGOT)==193 && records.size()==1 && records.getCompound(0).equals(expected),
+                "Only the original unresolved NBT should remain after the known items fit");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",batch="death_retention")
+    public static void legacyPocketRemainderSurvivesDeathAndWaitsForRetainedItems(GameTestHelper h) {
+        var original = player(h);
+        var rule = original.level().getGameRules().getRule(GameRules.RULE_KEEPINVENTORY);
+        boolean previous = rule.get();
+        try {
+            rule.set(false,original.server);
+            for (int tick=0; tick<60; tick++) original.tick();
+            var state = AdaptationEvents.state(original);
+            state.setStage(MetaMechanic.KEEP_ITEMS.key,4,AdaptationProfile.ENVIRONMENT);
+            state.setStage(MetaMechanic.POCKET.key,2,AdaptationProfile.ENVIRONMENT);
+            var inventory = original.getInventory();
+            for (int i=0; i<36; i++) inventory.setItem(i,new ItemStack(Items.COBBLESTONE,64));
+            var diamonds = new ItemStack(Items.DIAMOND,5);
+            diamonds.getOrCreateTag().putUUID("PocketOwner",original.getUUID());
+            inventory.setItem(0,diamonds.copyWithCount(63));
+            original.getItemBySlot(EquipmentSlot.HEAD).getOrCreateTag().put("AdaptationPocket",pocket(diamonds));
+            check(h,InventoryPressure.returnPocket(original)==1,"Only one diamond should fit before death");
+            original.containerMenu.setCarried(new ItemStack(Items.IRON_SWORD));
+            original.kill();
+            check(h,original.isDeadOrDying(),"Expected an accepted death");
+            original.doCloseContainer();
+            var replacement = new ServerPlayer(original.server,original.serverLevel(),original.getGameProfile());
+            replacement.connection = original.connection;
+            replacement.restoreFrom(original,false);
+
+            var inv = replacement.getInventory();
+            var wheel = replacement.getItemBySlot(EquipmentSlot.HEAD);
+            var remainder = diamonds.copyWithCount(4);
+            var expected = pocket(remainder);
+            retry(replacement);
+            check(h,count(replacement,AdaptationWheel.WHEEL.get())==1 && count(replacement,Items.DIAMOND)==64
+                    && expected.equals(wheel.getOrCreateTag().get("AdaptationPocket")),
+                    "The wheel must keep only the undelivered diamonds through death and respawn");
+            // Compaction opens exactly one slot. The retained cursor must get it before the pocket.
+            inv.getItem(9).shrink(32);
+            inv.getItem(10).shrink(32);
+            retry(replacement);
+            check(h,inv.getItem(10).is(Items.IRON_SWORD) && expected.equals(wheel.getOrCreateTag().get("AdaptationPocket")),
+                    "A newly compacted slot must go to the retained cursor first");
+            inv.removeItemNoUpdate(11);
+            retry(replacement);
+            retry(replacement);
+            check(h,ItemStack.matches(inv.getItem(11),remainder) && count(replacement,Items.DIAMOND)==68
+                    && count(replacement,Items.IRON_SWORD)==1 && !wheel.getOrCreateTag().contains("AdaptationPocket"),
+                    "Respawn retries must return the protected cursor and the pocket remainder exactly once");
+        } finally {
+            rule.set(previous,original.server);
+        }
+        h.succeed();
+    }
+
+    private static void retry(ServerPlayer player) {
+        player.tickCount += 20 - player.tickCount % 20;
+        MetaServer.playerTick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END,player));
     }
 
     private static CompoundTag pocket(ItemStack... items){

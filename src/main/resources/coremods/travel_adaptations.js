@@ -7,6 +7,7 @@ function initializeCoreMod(){
  var List=Java.type('org.objectweb.asm.tree.InsnList'),Var=Java.type('org.objectweb.asm.tree.VarInsnNode'),Call=Java.type('org.objectweb.asm.tree.MethodInsnNode');
  var H='ru/pasha/adaptationwheel/server/TravelAdaptations';
  var PLAYER='net/minecraft/world/entity/player/Player',EYE='net/minecraft/world/entity/projectile/EyeOfEnder',POS='net/minecraft/core/BlockPos';
+ var STACK='net/minecraft/world/item/ItemStack';
  var USE='(Lnet/minecraft/world/level/Level;L'+PLAYER+';Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResultHolder;';
  function named(name,official,srg){return name===official||name===srg||name===A.mapMethod(srg);}
  function method(m,official,srg,desc){return m.desc===desc&&named(m.name,official,srg);}
@@ -16,16 +17,22 @@ function initializeCoreMod(){
  function wet(n){return invokes(n,PLAYER,'isInWaterOrRain','m_20070_','()Z');}
  // Same stack shape: the receiver becomes the hook's first argument.
  function swap(m,n,name,desc){m.instructions.set(n,new Call(O.INVOKESTATIC,H,name,desc,false));}
+ // Append a declared method argument: use receives the hand in slot 3, releaseUsing the trident in slot 1.
+ function withArgument(m,n,slot,type,name,args,result){
+  m.instructions.insertBefore(n,new Var(O.ALOAD,slot));
+  swap(m,n,name,'(L'+PLAYER+';'+args+'L'+type+';)'+result);
+  m.maxStack+=1;
+ }
  return {
-  // TridentItem.use / releaseUsing: player.isInWaterOrRain() of a Riptide trident becomes riptideUse / riptideRelease(player),
-  // and the dash player.push(x, y, z) becomes riptidePush(player, x, y, z).
+  // TridentItem.use / releaseUsing: player.isInWaterOrRain() of a Riptide trident becomes riptideUse(player, hand) / riptideRelease(player, stack),
+  // and the dash player.push(x, y, z) becomes riptidePush(player, x, y, z, stack).
   'travel_riptide':{target:{type:'CLASS',name:'net.minecraft.world.item.TridentItem'},transformer:function(node){
    for(var i=0;i<node.methods.size();i++){var m=node.methods.get(i),n;
     if(method(m,'use','m_7203_',USE)){
-     n=only(m,wet);if(n!==null)swap(m,n,'riptideUse','(L'+PLAYER+';)Z');
+     n=only(m,wet);if(n!==null)withArgument(m,n,3,'net/minecraft/world/InteractionHand','riptideUse','','Z');
     }else if(method(m,'releaseUsing','m_5551_','(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/LivingEntity;I)V')){
-     n=only(m,wet);if(n!==null)swap(m,n,'riptideRelease','(L'+PLAYER+';)Z');
-     n=only(m,function(x){return invokes(x,PLAYER,'push','m_5997_','(DDD)V');});if(n!==null)swap(m,n,'riptidePush','(L'+PLAYER+';DDD)V');
+     n=only(m,wet);if(n!==null)withArgument(m,n,1,STACK,'riptideRelease','','Z');
+     n=only(m,function(x){return invokes(x,PLAYER,'push','m_5997_','(DDD)V');});if(n!==null)withArgument(m,n,1,STACK,'riptidePush','DDD','V');
     }
    }return node;
   }},

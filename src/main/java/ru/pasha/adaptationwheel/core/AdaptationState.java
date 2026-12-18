@@ -15,13 +15,18 @@ public final class AdaptationState {
         int stage, hits;
         double work;
         /** The analyzer's verdict; manual is the player's word over it, or null. */
-        AdaptationProfile profile,manual;
+        AdaptationProfile profile,manual,activeTimingProfile;
         StageDurations analyzedDurations;
         int activeDuration,analysisConfidence,analysisObservations;
         String analysisReason="";
     }
     public record Snapshot(String key, boolean enabled, boolean boss, int stage, double work, int hits, boolean running, AdaptationProfile profile,
-                           StageDurations analyzedDurations,int activeDuration,int analysisConfidence,String analysisReason,int analysisObservations,AdaptationProfile manualProfile) {
+                           StageDurations analyzedDurations,int activeDuration,int analysisConfidence,String analysisReason,int analysisObservations,
+                           AdaptationProfile manualProfile,AdaptationProfile activeTimingProfile) {
+        public Snapshot(String key, boolean enabled, boolean boss, int stage, double work, int hits, boolean running, AdaptationProfile profile,
+                        StageDurations analyzedDurations,int activeDuration,int analysisConfidence,String analysisReason,int analysisObservations,AdaptationProfile manualProfile) {
+            this(key,enabled,boss,stage,work,hits,running,profile,analyzedDurations,activeDuration,analysisConfidence,analysisReason,analysisObservations,manualProfile,null);
+        }
         public Snapshot(String key, boolean enabled, boolean boss, int stage, double work, int hits, boolean running, AdaptationProfile profile,
                         StageDurations analyzedDurations,int activeDuration,int analysisConfidence,String analysisReason,int analysisObservations) {
             this(key,enabled,boss,stage,work,hits,running,profile,analyzedDurations,activeDuration,analysisConfidence,analysisReason,analysisObservations,null);
@@ -35,6 +40,7 @@ public final class AdaptationState {
         public Snapshot {
             if(profile==null) profile=AdaptationProfile.forKey(key,boss);
             if(activeDuration<20 || activeDuration>StageDurations.MAX_SECONDS*20)activeDuration=0;
+            if(activeDuration==0)activeTimingProfile=null;
             analysisConfidence=Math.max(0,Math.min(100,analysisConfidence));
             analysisObservations=Math.max(0,Math.min(AdaptationAnalysis.MAX_OBSERVATIONS,analysisObservations));
             analysisReason=analysisReason==null?"":analysisReason.substring(0,Math.min(64,analysisReason.length()));
@@ -44,10 +50,11 @@ public final class AdaptationState {
         /** Effective server schedule, including a frozen current suggestion and live manual overrides. */
         public StageDurations timings() {
             StageDurations proposed=AdaptationTimings.corrected(analyzedDurations,profile,category());
-            if(proposed!=null && running && activeDuration>0)proposed=withStage(proposed,stage,activeDuration);
+            if(proposed!=null && running && activeDuration>0)proposed=withStage(proposed,stage,frozenDuration());
             return AdaptationTimings.forAnalysis(key,category(),proposed);
         }
-        public int duration() { return AdaptationTimings.analysisDuration(key,category(),AdaptationTimings.corrected(analyzedDurations,profile,category()),stage,running?activeDuration:0); }
+        public int frozenDuration() { return frozenTicks(activeDuration,activeTimingProfile,category(),stage); }
+        public int duration() { return AdaptationTimings.analysisDuration(key,category(),AdaptationTimings.corrected(analyzedDurations,profile,category()),stage,running?frozenDuration():0); }
         public double speed() { return speedFor(hits); }
         public boolean finished() { return stage >= (boss ? 5 : 4); }
         public int reduction() { return reductionPercent(stage); }
@@ -75,6 +82,10 @@ public final class AdaptationState {
             return snapshot(e.getKey(),p);
         }).toList();
     }
+    /** Visit entries in save order without building a snapshot list for a network update. */
+    public void forEachSnapshot(java.util.function.Consumer<Snapshot> visitor) {
+        entries.forEach((key,progress) -> visitor.accept(snapshot(key,progress)));
+    }
     /** A combat receipt needs one entry, not a copy of the player's whole catalogue. */
     public Snapshot snapshot(String key) {
         Progress progress=entries.get(key);
@@ -82,9 +93,16 @@ public final class AdaptationState {
     }
     private static Snapshot snapshot(String key,Progress p) {
         return new Snapshot(key,p.enabled,p.boss,p.stage,p.work,p.hits,p.running,p.profile,
-                p.analyzedDurations,p.activeDuration,p.analysisConfidence,p.analysisReason,p.analysisObservations,p.manual);
+                p.analyzedDurations,p.activeDuration,p.analysisConfidence,p.analysisReason,p.analysisObservations,p.manual,p.activeTimingProfile);
     }
     private static AdaptationProfile category(Progress p) { return p.manual==null?p.profile:p.manual; }
+    private static int frozenTicks(int ticks, AdaptationProfile from, AdaptationProfile to, int stage) {
+        return ticks > 0 && from != null ? AdaptationTimings.scaled(ticks, from, to, stage) : ticks;
+    }
+    private static void freeze(Progress progress, int ticks) {
+        progress.activeDuration = ticks;
+        progress.activeTimingProfile = ticks == 0 ? null : category(progress);
+    }
     /** The analyzer's future stages as this row times them; null without analysis. */
     private static StageDurations planned(Progress p) { return AdaptationTimings.corrected(p.analyzedDurations,p.profile,category(p)); }
     private static StageDurations withStage(StageDurations base,int stage,int ticks) {
@@ -97,10 +115,12 @@ public final class AdaptationState {
         if(!enabled || !valid(key) || decision==null || !decision.eligible() || !AdaptationTimings.analysisEnabled())return false;
         Progress p=entries.computeIfAbsent(key,ignored->new Progress());
         if(!p.enabled)return false;
-        if(p.running && p.activeDuration==0) {
-            p.activeDuration=p.analyzedDurations==null?AdaptationTimings.duration(key,category(p),p.stage):planned(p).ticks(p.stage);
-        }
+        AdaptationProfile previousCategory = category(p);
+        if(p.running && p.activeDuration==0)
+            freeze(p, p.analyzedDurations==null?AdaptationTimings.duration(key,previousCategory,p.stage):planned(p).ticks(p.stage));
+        int previousTicks = frozenTicks(p.activeDuration, p.activeTimingProfile, previousCategory, p.stage);
         p.profile=decision.profile();p.analyzedDurations=decision.durations();
+        if (previousTicks > 0 && previousCategory != category(p)) freeze(p, previousTicks);
         p.analysisConfidence=decision.confidence();p.analysisReason=decision.reason();p.analysisObservations=decision.observations();
         return true;
     }
@@ -117,8 +137,9 @@ public final class AdaptationState {
         if(category==p.manual)return false;
         AdaptationProfile before=category(p);
         double was=snapshot(key,p).duration();
+        // Keep the original value and unit through repeated category changes.
+        if(p.activeDuration>0 && p.activeTimingProfile==null)p.activeTimingProfile=before;
         p.manual=category;
-        if(p.activeDuration>0)p.activeDuration=AdaptationTimings.scaled(p.activeDuration,before,category(p),p.stage);
         double now=snapshot(key,p).duration();
         p.work=Math.min(Math.nextDown(now),p.work*now/was);
         return true;
@@ -199,7 +220,7 @@ public final class AdaptationState {
         p.profile = profile(key, profile);
         int before = p.stage;
         p.stage = Math.max(0, Math.min(4, stage));
-        p.work = 0; p.hits = 0; p.running = false; p.activeDuration = 0;
+        p.work = 0; p.hits = 0; p.running = false; freeze(p,0);
         if (p.stage > before) revision++;
         return before;
     }
@@ -228,7 +249,7 @@ public final class AdaptationState {
         if(boss && !p.boss && p.analyzedDurations==null && key.startsWith("mob:")) p.profile=AdaptationProfile.MAGIC;
         p.boss |= boss;
         if (!p.enabled || p.stage >= (p.boss ? 5 : 4) || !canProgress(p.boss,p.stage)) return false;
-        if (!p.running) { p.running = true;p.activeDuration=p.analyzedDurations==null?0:planned(p).ticks(p.stage); return true; }
+        if (!p.running) { p.running = true;freeze(p,p.analyzedDurations==null?0:planned(p).ticks(p.stage)); return true; }
         p.hits = Math.min(MAX_BONUS_HITS,p.hits + 1);
         return false;
     }
@@ -249,10 +270,11 @@ public final class AdaptationState {
             if (!p.enabled || !p.running || newlyStarted.contains(key) || !canTick.test(key) || p.stage >= (p.boss ? 5 : 4) || !canProgress(p.boss,p.stage)) return;
             p.work += speedFor(p.hits) + experiencePercent(p,masteredBefore.getOrDefault(p.profile,0)
                     - experienceExclusions(key,p,witherEffect)) / 100.0;
-            if (p.work + 1.0E-7 >= AdaptationTimings.analysisDuration(key,category(p),planned(p),p.stage,p.activeDuration)) {
+            int frozen = frozenTicks(p.activeDuration,p.activeTimingProfile,category(p),p.stage);
+            if (p.work + 1.0E-7 >= AdaptationTimings.analysisDuration(key,category(p),planned(p),p.stage,frozen)) {
                 p.stage++; p.work = 0; p.hits = 0;
                 p.running = p.stage < (p.boss ? 5 : 4);
-                p.activeDuration=p.running && p.analyzedDurations!=null?planned(p).ticks(p.stage):0;
+                freeze(p,p.running && p.analyzedDurations!=null?planned(p).ticks(p.stage):0);
                 revision++; completed.add(key);
             }
         });
@@ -266,7 +288,7 @@ public final class AdaptationState {
             p.work = 0;
             p.hits = 0;
             p.running = false;
-            p.activeDuration = 0;
+            freeze(p,0);
         });
     }
     public void reset() { entries.clear(); } // Resets are not completions: do not rotate.
@@ -290,7 +312,7 @@ public final class AdaptationState {
             Progress p = new Progress();
             p.enabled = s.enabled(); p.boss = s.boss();
             p.profile = s.profile(); p.manual = s.manualProfile();
-            p.analyzedDurations=s.analyzedDurations();p.activeDuration=s.activeDuration();
+            p.analyzedDurations=s.analyzedDurations();p.activeDuration=s.activeDuration();p.activeTimingProfile=s.activeTimingProfile();
             p.analysisConfidence=s.analysisConfidence();p.analysisReason=s.analysisReason();p.analysisObservations=s.analysisObservations();
             p.stage = Math.max(0,Math.min(p.boss ? 5 : 4,s.stage()));
             p.hits = Math.max(0,Math.min(MAX_BONUS_HITS,s.hits()));

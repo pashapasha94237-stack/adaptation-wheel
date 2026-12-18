@@ -6,7 +6,7 @@ package ru.pasha.adaptationwheel.core;
  * server or the network. Pure, unit-tested; {@code client/ShrineCuts} casts the rays and draws.
  *
  * <p>A cut is a bent blade, thin at both ends: swept in white-hot ({@link #DRAW}), held while it cools to red
- * ({@link #HOLD}) and closed ({@link #CLOSE}), when the tail runs after the tip. Cuts land on blocks in volleys of 2–3
+ * ({@link #HOLD}) and closed ({@link #CLOSE}), when the tail runs after the tip. Cuts land on blocks in volleys of 2-3
  * crossing at one point, with a glint and chips of the block; each leaves a scar that fades over {@link #SCAR} more
  * seconds. Distances in blocks, times in seconds.</p>
  */
@@ -85,7 +85,7 @@ public final class ShrineCutPlan {
         return Math.max(0, Math.min(1, 1 - (age - LIFE * 0.6) / 0.5));
     }
 
-    /** Seconds to a shrine's next volley on a block: 0.1–0.4, about four a second; twice as often while existence. */
+    /** Seconds to a shrine's next volley on a block: 0.1-0.4, about four a second; twice as often while existence. */
     public static double volleyGap(double r, boolean existence) {
         return (1 + 3 * r) / 10 / (existence ? 2 : 1);
     }
@@ -95,7 +95,7 @@ public final class ShrineCutPlan {
         return r < 0.5 ? 2 : 3;
     }
 
-    /** Seconds to the next cut across one body: 0.5–1.1; twice as often while existence. */
+    /** Seconds to the next cut across one body: 0.5-1.1; twice as often while existence. */
     public static double mobGap(double r, boolean existence) {
         return (0.5 + 0.6 * r) / (existence ? 2 : 1);
     }
@@ -180,7 +180,7 @@ public final class ShrineCutPlan {
         return Math.min(1, (CHIP_END - age) / CHIP_FADE);
     }
 
-    /** Slope of a cut across a body, ±20–80° from level. */
+    /** Slope of a cut across a body, ±20-80° from level. */
     public static double mobSlope(double r1, double r2) {
         return Math.toRadians((r1 < 0.5 ? -1 : 1) * (20 + 60 * r2));
     }

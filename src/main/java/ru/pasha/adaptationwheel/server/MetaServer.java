@@ -121,11 +121,15 @@ public final class MetaServer {
         if(tag(p).getBoolean("Outside")&&!outside(p))tag(p).putBoolean("Outside",false);
         if(tag(p).getBoolean("Outside") && (!full(p,MetaMechanic.BORDER)||distanceToBorder(p)<-MetaConfig.BORDER_REACH.get()))returnInside(p);
         OutsideServer.playerTick(p);
+        // Use newly freed slots this tick. Death retention takes priority over legacy pocket contents.
+        if(AdaptationEvents.active(p)&&InventoryPressure.occupied(p)>=33){
+            expose(p,MetaMechanic.POCKET);
+            InventoryPressure.compact(p);
+        }
         DeathAdaptations.returnItems(p);
         InventoryPressure.returnPocket(p);
         if(!AdaptationEvents.active(p))return;
         if(Math.abs(distanceToBorder(p))<3)expose(p,MetaMechanic.BORDER);
-        if(InventoryPressure.occupied(p)>=33){expose(p,MetaMechanic.POCKET);InventoryPressure.compact(p);}
         if(slowNanos>=10_000_000_000L)expose(p,MetaMechanic.TPS);
     }
     @SubscribeEvent public static void clone(PlayerEvent.Clone e){

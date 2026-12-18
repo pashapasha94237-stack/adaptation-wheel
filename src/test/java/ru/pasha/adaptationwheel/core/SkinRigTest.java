@@ -47,7 +47,7 @@ public final class SkinRigTest {
             throw new AssertionError(e);
         }
         check(json.contains("\"id\": \"m18-r2\""), "infinite_void: must be the approved model m18-r2");
-        check(json.contains("— красный, голубой и фиолетовый") && !json.contains("белый"), "infinite_void: the description names the red stream");
+        check(json.contains("- красный, голубой и фиолетовый") && !json.contains("белый"), "infinite_void: the description names the red stream");
         check(groupMaterial(json, "streamInner").equals("red") && groupMaterial(json, "redOrb").equals("red"), "infinite_void: the inner stream is the Red orb's red");
         check(groupMaterial(json, "streamMid").equals("cyan") && groupMaterial(json, "streamOuter").equals("violet"), "infinite_void: only the inner stream turned red");
         check(groupMaterial(json, "coreGlints").equals("star") && groupMaterial(json, "starsFarA").equals("star"), "infinite_void: sparks and far stars stay white");

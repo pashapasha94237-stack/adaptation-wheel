@@ -35,10 +35,10 @@ public final class LearningConfig {
                 .define("enabled", false);
         NEURAL_ENABLED = b.translation("learning.adaptationwheel.config.deep_neural_enabled")
                 .comment("Allow requests to neural models in this world. Evidence-based analysis remains available when off.")
-                .define("neuralEnabled", true);
+                .define("neuralEnabled", false);
         DEEP_INSTALLED_MODEL = b.translation("learning.adaptationwheel.config.deep_installed_model")
-                .comment("Allow the experimental analyzer to run an installed model on this Windows host. Starts on demand and uses only loopback.")
-                .define("useInstalledModel", true);
+                .comment("Allow on-demand launch of the installed model in the Windows sandbox. Uses a private filesystem socket.")
+                .define("allowSandboxRuntime", false);
         DEEP_MODEL_PROFILE = b.translation("learning.adaptationwheel.config.deep_model_profile")
                 .comment("Select the installed local model. If the selected files are absent, the analyzer can use the other installed profile.")
                 .defineEnum("installedModelProfile", LocalModelProfile.QWEN35_9B);
@@ -51,7 +51,7 @@ public final class LearningConfig {
     private LearningConfig() {}
     public static LearningMode defaultMode() { return SPEC.isLoaded() ? DEFAULT_MODE.get() : LearningMode.RESEARCH; }
     public static boolean playersMayChoose() { return !SPEC.isLoaded() || ALLOW_PLAYER_MODE.get(); }
-    public static boolean neuralEnabled() { return !SPEC.isLoaded() || NEURAL_ENABLED.get(); }
+    public static boolean neuralEnabled() { return SPEC.isLoaded() && NEURAL_ENABLED.get(); }
     /** Forge syncs server configs to a connecting client, so the learning screen reads the real budget too. */
     public static int definitionsPerSecond() { return SPEC.isLoaded() ? STUDY_PER_SECOND.get() : 8; }
 }

@@ -73,7 +73,13 @@ public final class OutsideServer {
             if(seen.getLong(m.id)==event.id||event.expires!=Long.MAX_VALUE&&now-event.expires>0||!MetaServer.active(p,m))continue;
             seen.putLong(m.id,event.id);
             int stage=AdaptationEvents.state(p).stage(m.key);
-            for(Component c:event.text.apply(stage))p.sendSystemMessage(c);
+            // Never construct host details for a network recipient, including operators and LAN guests.
+            if(p.connection!=null&&p.connection.connection.isMemoryConnection()
+                    &&p.serverLevel().getServer().isSingleplayerOwner(p.getGameProfile())){
+                for(Component c:event.text.apply(stage))p.sendSystemMessage(c);
+            }else{
+                p.sendSystemMessage(line(m.nameKey()));
+            }
             // The protection is for the rejoin itself, not for a wheel put on much later.
             if(m==MetaMechanic.CRASH&&stage>=4&&!crashWorld.isEmpty()&&crashWorld.equals(worldId)&&p.tickCount<2400)shieldAfterCrash(p);
             MetaServer.expose(p,m);

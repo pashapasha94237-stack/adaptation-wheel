@@ -1,5 +1,6 @@
 package ru.pasha.adaptationwheel.core;
 
+import com.google.gson.Gson;
 import java.util.*;
 
 public final class ResearchMemoryTest {
@@ -91,6 +92,9 @@ public final class ResearchMemoryTest {
         mergesOlderWorldWithNewerArchive();
         repeatedMergesDoNotInventEvidence();
         conflictingSnapshotsRequireFreshCorrections();
+        olderSnapshotDoesNotReopenSettledCorrection();
+        seedAliasUsesCanonicalMeasurements();
+        distantConflictCannotBorrowCloseSupport();
         weakCopiesCannotReplaceFacts();
         mergeBoundsAndMalformedInputs();
         System.out.println("ResearchMemoryTest: provenance, ambiguity, empirical recall, causal identity, correction, outcome anomalies, no self-training, persistence, bounded merge, idempotence and fresh conflict correction passed.");
@@ -153,6 +157,79 @@ public final class ResearchMemoryTest {
         observed(factConflict,key,AdaptationProfile.COLD,3);
         check(factConflict.fact(key).profile()==AdaptationProfile.COLD,"Fresh factual correction can resolve imported fact ambiguity");
     }
+    private static void olderSnapshotDoesNotReopenSettledCorrection() {
+        String key = "attack:mod:corrected";
+        var old = new ResearchMemory();
+        observed(old, key, AdaptationProfile.FIRE, 4);
+        var revised = ResearchMemory.restore(old.facts(), old.samples());
+        observed(revised, key, AdaptationProfile.COLD, 1);
+        var partialCorrection = ResearchMemory.restore(revised.facts(), revised.samples());
+        observed(revised, key, AdaptationProfile.COLD, 2);
+        var gson = new Gson();
+        var revisedRow = gson.fromJson(gson.toJson(revised.samples().get(0)), ResearchMemory.Sample.class);
+        revised = ResearchMemory.restore(revised.facts(), List.of(revisedRow));
+        for (var merged : List.of(ResearchMemory.merge(old, revised), ResearchMemory.merge(revised, old),
+                ResearchMemory.merge(partialCorrection, revised), ResearchMemory.merge(revised, partialCorrection))) {
+            var proposal = merged.infer(context(key));
+            check(proposal != null && proposal.profile() == AdaptationProfile.COLD && proposal.support() == 3,
+                    "A copy from before a measured correction must not reopen that conflict");
+            check(merged.observationCount() == 7, "An ancestor must not add another receipt");
+        }
+        var fork = ResearchMemory.restore(old.facts(), old.samples());
+        observed(fork, key, AdaptationProfile.MAGIC, 3);
+        check(ResearchMemory.merge(revised, fork).infer(context(key)) == null,
+                "Two independent measured corrections must not pick a winner by snapshot order");
+        var legacy = gson.toJsonTree(old.samples().get(0)).getAsJsonObject();
+        legacy.remove("evidenceRevisions");
+        var legacyRow = gson.fromJson(legacy, ResearchMemory.Sample.class);
+        check(legacyRow.trustedObservations() == 4 && legacyRow.evidenceRevisions().isEmpty(),
+                "A legacy JSON row retains its evidence count without inventing ancestry");
+    }
+
+    private static void seedAliasUsesCanonicalMeasurements(){
+        var memory = new ResearchMemory();
+        var alias = context("attack:mod:seeded_orb");
+        var receipt = context("damage:mod:orb");
+        memory.learnFact(new ResearchMemory.Fact(alias.key(), AdaptationProfile.COLD, 75, "seed:curated"));
+        for (int i = 0; i < 3; i++) memory.observe(receipt, AdaptationProfile.COLD, false, 4, 4, 20);
+        check(memory.infer(alias, receipt) != null, "A seeded alias can be looked up without its own sample");
+        memory.observe(receipt, AdaptationProfile.COLD, false, 60, 60, 20);
+        check(memory.infer(alias, receipt) == null, "An alias seed must respect a severity change in the measured context");
+        check(memory.samples().size() == 1 && memory.observationCount() == 4, "An alias lookup cannot fabricate receipts");
+    }
+
+    private static void distantConflictCannotBorrowCloseSupport(){
+        String key = "damage:example:orb";
+        var far = new ResearchMemory.Context(key, "example:mage", "example:orb", "", "", "far");
+        var near = new ResearchMemory.Context(key, "example:mage", "example:orb", "", "", "near");
+        for (var close : List.of(AdaptationProfile.FIRE, AdaptationProfile.COLD)) {
+            var fire = new ResearchMemory();
+            var cold = new ResearchMemory();
+            fire.learnFact(new ResearchMemory.Fact(key, AdaptationProfile.FIRE, 88, "live:native.fire"));
+            cold.learnFact(new ResearchMemory.Fact(key, AdaptationProfile.COLD, 88, "live:native.cold"));
+            for (int i = 0; i < 3; i++) {
+                fire.observe(far, AdaptationProfile.FIRE, true, 6, 6, 20);
+                cold.observe(far, AdaptationProfile.COLD, true, 6, 6, 20);
+                (close == AdaptationProfile.FIRE ? fire : cold).observe(near, close, true, 6, 6, 20);
+            }
+            for (var merged : List.of(ResearchMemory.merge(fire, cold), ResearchMemory.merge(cold, fire))) {
+                var disputed = merged.samples().stream().filter(s -> s.context().equals(far)).findFirst().orElseThrow();
+                check(disputed.trustedObservations() == 0 && disputed.contradictions() == 1, "Far context must be disputed");
+                check(merged.fact(key) == null && merged.infer(far) == null, "Old close-range hits resolved the far dispute");
+                var memory = ResearchMemory.restore(merged.facts(), merged.samples());
+                var correction = close == AdaptationProfile.FIRE ? AdaptationProfile.COLD : AdaptationProfile.FIRE;
+                for (int fresh = 0; fresh < 3; fresh++) {
+                    check(memory.fact(key) == null && memory.infer(far) == null, "Premature far verdict after " + fresh + " fresh hits");
+                    memory.observe(far, correction, true, 6, 6, 20);
+                }
+                check(memory.infer(far) != null && memory.infer(far).profile() == correction,
+                        "Three fresh far hits must resolve that context");
+                check(memory.infer(near) != null && memory.infer(near).profile() == close && memory.fact(key) == null,
+                        "Opposite conclusions at different ranges must remain local");
+            }
+        }
+    }
+
     private static void weakCopiesCannotReplaceFacts(){
         var factual=new ResearchMemory();var weak=new ResearchMemory();String key="attack:mod:factual";
         observed(factual,key,AdaptationProfile.COLD,3);

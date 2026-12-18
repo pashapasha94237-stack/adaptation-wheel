@@ -1,6 +1,12 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $releaseRoot=$PSScriptRoot
+$releaseLine = Select-String -LiteralPath (Join-Path $releaseRoot 'build.gradle') -Pattern "^version = '(4\.52\.(?:[5-9]|1[0-9]))'$"
+if ($releaseLine) {
+    $version = $releaseLine.Matches[0].Groups[1].Value
+    & (Join-Path $releaseRoot "release-$version.ps1") @args
+    return
+}
 $releaseName='adaptation-wheel-1.20.1-4.51.2'
 $releaseDirectory=Join-Path $releaseRoot 'dist'
 New-Item -ItemType Directory -Force -Path $releaseDirectory | Out-Null

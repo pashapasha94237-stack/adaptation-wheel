@@ -1,6 +1,5 @@
 package ru.pasha.adaptationwheel.server;
 
-import java.util.function.Supplier;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.damagesource.*;
@@ -9,10 +8,7 @@ import net.minecraftforge.fml.ModList;
 
 /** Separate opaque mod abilities by owner type instead of sharing universal generic/magic immunity. */
 public final class ObservedAbilities {
-    private static Supplier<String> caller=AutonomousHealthGuard::damageMod;
     private ObservedAbilities(){}
-    /** Tests stand in for the mod on the call stack; null restores the real lookup. */
-    public static void callerForTests(Supplier<String> stand){caller=stand==null?AutonomousHealthGuard::damageMod:stand;}
     public static DamageCategories.Exposure exposure(DamageSource source){
         if(DamageCategories.excluded(source.typeHolder()))return null;
         if(!source.is(DamageTypes.GENERIC)&&!source.is(DamageTypes.MAGIC)&&!source.is(DamageTypes.INDIRECT_MAGIC))return null;
@@ -28,7 +24,7 @@ public final class ObservedAbilities {
             // No culprit at all: the mod that called hurt() is the only thing that tells these hits apart.
             // Without this, a stage earned from one mod's anonymous damage would cover every other mod's.
             if(source.getEntity()!=null||source.getDirectEntity()!=null)return null;
-            String mod=caller.get();if(mod==null)return null;
+            String mod=AutonomousHealthGuard.damageMod();if(mod==null)return null;
             key="attack:"+mod+":unowned/"+type.getNamespace()+"/"+type.getPath();
         }
         if(key.length()>256)return null;return new DamageCategories.Exposure(key,DamageCategories.profile(source),false);

@@ -27,7 +27,7 @@ public final class UiClarityTest {
         check(!AdaptationOverlay.showsProtection(metaEntry(MetaMechanic.KEEP_ITEMS)),
             "A utility entry with no damage reduction shows no protection");
         WheelEntry fps=new WheelEntry(FpsAdaptation.KEY,"",true,false,1,0,0,true,true);
-        check(!AdaptationOverlay.showsProtection(fps),"The client-only FPS row shows its own stage labels");
+        check(!AdaptationOverlay.showsProtection(fps),"Performance adaptation never grants damage protection");
     }
 
     private static WheelEntry metaEntry(MetaMechanic mechanic) {

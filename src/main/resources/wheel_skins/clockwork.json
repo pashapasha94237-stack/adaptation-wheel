@@ -1,8 +1,8 @@
 {
   "id": "m5",
   "nameRu": "Часовая шестерня",
-  "taglineRu": "Каждый этап — ещё один щелчок механизма.",
-  "descriptionRu": "Латунная шестерня с шестнадцатью зубцами и сапфировыми метками на ободе. Над ней стальное колесо со своими зубцами крутится в обратную сторону, а на неподвижной оси в центре идут две стрелки: часовая шагает вместе с колесом, минутная обходит круг раз в минуту. Над твоей головой — открытый часовой механизм.",
+  "taglineRu": "Каждый этап - ещё один щелчок механизма.",
+  "descriptionRu": "Латунная шестерня с шестнадцатью зубцами и сапфировыми метками на ободе. Над ней стальное колесо со своими зубцами крутится в обратную сторону, а на неподвижной оси в центре идут две стрелки: часовая шагает вместе с колесом, минутная обходит круг раз в минуту. Над твоей головой - открытый часовой механизм.",
   "role": "proposal",
   "designId": "wheel-models-2026-10-29",
   "mount": { "pitchDeg": 0, "x": 0, "y": -14.72, "z": 0 },
@@ -67,5 +67,5 @@
       "boxes": [ { "x": -0.9, "y": -5.1, "z": -0.9, "w": 1.8, "h": 0.8, "d": 1.8, "mat": "sapphire" } ] }
   ],
   "javaNotes": "Same root as today: PartPose.offset(0,-14.72,0), turn and pulse on the PoseStack (Axis.YP.rotation(turn), scale(pulse)), never also on root.yRot. Every group is a child part; each frame set group.yRot = (spin-1)*turn + idle: brass layer (rimA/B, teeth, spokes, marks, hubA/B, hourHand) 0; steel layer (steelRingA/B, steelTeeth, steelSpokes, collar, spin -1) -2*turn, so it turns -turn in the world like a meshed gear; axle and cap (spin 0) -turn; minuteHand -turn + radians((6*t) % 360) with t = client seconds incl. partialTick, in double. Instances: PartPose.offsetAndRotation(sin(a)*r, y, cos(a)*r, 0, a, 0), a = phase + i*360/count. 16-gons are A/B count-8 halves, B 0.05 taller per side (no coplanar tops); teeth tops 0.1 below the rim top, marks and the cap sink 0.1 into what they sit on, the minute hand runs 0.1 above the glowing hour-hand tip. Steel layer floats 1.2 above the brass (gap visible from the side), axle passes through the collar. Glow pass: RenderType.eyes on marks, the hour-hand tip and the cap only (10 of 96 boxes). 96 boxes, reach 14.2, lowest point +1.05 (hubB), clear of the helmet top (+5.72).",
-  "animationNotesRu": "Каждый завершённый этап поворачивает латунную шестерню и часовую стрелку на 45 градусов, а стальное колесо над ней — на 45 градусов в обратную сторону, как в настоящей зубчатой передаче. Ось и сапфировый колпачок стоят на месте, минутная стрелка обходит круг раз в минуту. При адаптации к боссу шестерни вращаются навстречу друг другу без остановки."
+  "animationNotesRu": "Каждый завершённый этап поворачивает латунную шестерню и часовую стрелку на 45 градусов, а стальное колесо над ней - на 45 градусов в обратную сторону, как в настоящей зубчатой передаче. Ось и сапфировый колпачок стоят на месте, минутная стрелка обходит круг раз в минуту. При адаптации к боссу шестерни вращаются навстречу друг другу без остановки."
 }

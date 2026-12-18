@@ -95,6 +95,8 @@ public final class ModAttackCompatibility {
     }
     public static DamageCategories.Exposure exposure(ServerPlayer victim,DamageSource source) {
         if(DamageCategories.excluded(source.typeHolder()))return null;
+        var create = DamageCategories.createExposure(source);
+        if (create != null) return create;
         Contact c=CURRENT.get();
         if(c!=null&&c.victim==victim&&c.key!=null)return new DamageCategories.Exposure(c.key,c.profile,false);
         ProjectileFrame frame=PROJECTILE_FRAME.get();if(frame!=null){Contact impact=frame.contact(victim,source);return new DamageCategories.Exposure(impact.key,impact.profile,false);}

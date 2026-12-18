@@ -16,7 +16,8 @@ import org.lwjgl.glfw.GLFW;
 import ru.pasha.adaptationwheel.AdaptationWheel;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
 import ru.pasha.adaptationwheel.core.MetaMechanic;
-import ru.pasha.adaptationwheel.core.StageProtections;
+import ru.pasha.adaptationwheel.core.CreateHazards;
+
 import ru.pasha.adaptationwheel.item.WheelItem;
 import ru.pasha.adaptationwheel.net.AnalysisInfo;
 import ru.pasha.adaptationwheel.net.CatalogueEntry;
@@ -130,10 +131,10 @@ public final class AdaptationScreen extends Screen {
 
     public static void openFpsDetails() {
         var mc=Minecraft.getInstance();
-        if (!canOpen(mc)) return;
+        if (!canOpen(mc) || FpsAdaptation.entry()==null) return;
         var screen=new AdaptationScreen();
         screen.selectedKey=FpsAdaptation.KEY;
-        screen.catalogue=FpsAdaptation.entry()==null;
+        screen.catalogue=false;
         boolean split=new MenuLayout(mc.getWindow().getGuiScaledWidth(),mc.getWindow().getGuiScaledHeight()).split;
         mc.setScreen(split?screen:screen.new DetailScreen(FpsAdaptation.KEY));
     }
@@ -159,7 +160,7 @@ public final class AdaptationScreen extends Screen {
         int done = 0, running = 0;
         for (WheelEntry entry : learned) {
             if (entry.finished()) done++;
-            if (entry.pending()) running++;
+            if (entry.progressing() && entry.enabled() && entry.pending()) running++;
         }
         return new int[]{learned.size(), done, running};
     }
@@ -216,7 +217,8 @@ public final class AdaptationScreen extends Screen {
                     : known.catalogue();
             result.put(learned.key(), new VisibleEntry(entry, learned));
         }
-        result.put(FpsAdaptation.KEY,new VisibleEntry(FpsAdaptation.catalogue(),fps));
+        if (fps != null) result.put(FpsAdaptation.KEY,new VisibleEntry(FpsAdaptation.catalogue(),fps));
+        else result.remove(FpsAdaptation.KEY);
         cachedCatalogue = catalogueEntries;
         cachedLearned = learnedEntries;
         cachedFps=fps;
@@ -279,13 +281,13 @@ public final class AdaptationScreen extends Screen {
         global = addRenderableWidget(new Switch(x, layout.controlsY, MenuLayout.GLOBAL_WIDTH, Component.translatable("gui.adaptationwheel.switch.adaptation"),
                 () -> state() != null && state().enabled(), button -> {
                     ClientWheelState.State state = state();
-                    if (state != null) WheelNetwork.setEnabled("", !state.enabled());
+                    if (state != null) WheelNetwork.toggle("");
                 }));
         help(global, "gui.adaptationwheel.switch.adaptation.tooltip");
         vision = addRenderableWidget(new Switch(x + MenuLayout.GLOBAL_WIDTH + 6, layout.controlsY, MenuLayout.VISION_WIDTH, Component.translatable("gui.adaptationwheel.switch.vision"),
                 () -> state() != null && state().nightVision(), button -> {
                     ClientWheelState.State state = state();
-                    if (state != null && state.nightVisionUnlocked()) WheelNetwork.setEnabled("@nightvision", !state.nightVision());
+                    if (state != null && state.nightVisionUnlocked()) WheelNetwork.toggle("@nightvision");
                 }));
         help(vision, "gui.adaptationwheel.switch.vision.tooltip");
         int tab = MenuLayout.TAB_WIDTH;
@@ -461,10 +463,6 @@ public final class AdaptationScreen extends Screen {
         line.add(part(" · ", FAINT));
         if (entry == null) { line.add(part(Component.translatable("gui.adaptationwheel.row.undiscovered"), MUTED)); return line; }
         if (!entry.enabled()) { line.add(part(Component.translatable("gui.adaptationwheel.row.off"), FAINT)); return line; }
-        if (entry.key().equals(FpsAdaptation.KEY) && FpsAdaptation.qualifying()) {
-            line.add(part(Component.translatable("adaptationwheel.fps.qualifying_progress", seconds((float) FpsAdaptation.qualificationRemainingSeconds())), MUTED));
-            return line;
-        }
         if (entry.finished()) { line.add(part(Component.translatable("gui.adaptationwheel.row.done"), MUTED)); return line; }
         if (!entry.pending()) {
             // What the next hit brings: «удар → этап 2 · 40%».
@@ -484,22 +482,12 @@ public final class AdaptationScreen extends Screen {
         return line;
     }
 
-    private Component progressLine(WheelEntry entry) {
-        if(FpsAdaptation.qualifying()) return Component.translatable(entry.progressing()
-                ?"adaptationwheel.fps.qualifying_progress":"adaptationwheel.fps.qualifying_paused",
-                seconds((float) FpsAdaptation.qualificationRemainingSeconds()));
-        if(entry.finished()) return Component.translatable("adaptationwheel.fps.done");
-        return Component.translatable(entry.progressing()?"adaptationwheel.fps.progress":"adaptationwheel.fps.paused",
-                entry.stage()+1,seconds((float) Math.max(0,entry.duration()-entry.work())/20));
-    }
-
     /** What an adaptation with its own ability gives (mechanics, low FPS, Infinity, darkness, hunger, existence), or null. */
     private Component ability(WheelEntry entry) {
         var mechanic=MetaMechanic.fromKey(entry.key());
         if(mechanic!=null)return Component.translatable(mechanic.nameKey()+".stage"+Math.min(4,entry.stage()));
         if(entry.key().equals(FpsAdaptation.KEY)) return Component.translatable(
-                entry.finished()?(FpsAdaptation.optimizerAvailable()?"adaptationwheel.fps.reward":"adaptationwheel.fps.missing")
-                        :"adaptationwheel.fps.reward_pending");
+                FpsAdaptation.optimizerAvailable()?"adaptationwheel.fps.reward":"adaptationwheel.fps.missing");
         if (entry.key().equals("condition:jujutsucraft:technique/205"))
             return Component.translatable(entry.stage()>=4?"gui.adaptationwheel.infinity_ready":"gui.adaptationwheel.infinity_learning",entry.stage());
         if (entry.key().equals(AdaptationProfile.DARK_KEY))
@@ -516,7 +504,7 @@ public final class AdaptationScreen extends Screen {
         WheelEntry entry = visible.learned();
         String key = visible.key();
         if (entry == null) {
-            lines.add(Line.of(Component.translatable(key.equals(FpsAdaptation.KEY)?"adaptationwheel.fps.discover":key.equals("condition:jujutsucraft:technique/205")?"gui.adaptationwheel.infinity_discover":"gui.adaptationwheel.discover_hint"), MUTED));
+            lines.add(Line.of(Component.translatable(key.equals("condition:jujutsucraft:technique/205")?"gui.adaptationwheel.infinity_discover":"gui.adaptationwheel.discover_hint"), MUTED));
             return lines;
         }
         if (!entry.enabled() && visible.protects()) {
@@ -526,7 +514,11 @@ public final class AdaptationScreen extends Screen {
         Component ability = ability(entry);
         int stage = Math.min(entry.stage(), 4), now = entry.reduction();
         if (ability != null) lines.add(Line.of(ability, TEXT));
-        else if (key.startsWith("effect:") || key.startsWith("condition:")) {
+        else if (key.equals(CreateHazards.AIRFLOW)) {
+            lines.add(Line.of(Component.translatable("gui.adaptationwheel.create.airflow.current", now), TEXT));
+            if (stage < 4) lines.add(Line.of(Component.translatable("gui.adaptationwheel.create.airflow.next",
+                    stage + 1, entry.protections().percent(stage + 1)), MUTED));
+        } else if (key.startsWith("effect:") || key.startsWith("condition:")) {
             lines.add(Line.of(now > 0 ? Component.translatable("gui.adaptationwheel.effect_resist", now)
                     : Component.translatable("gui.adaptationwheel.benefit.effect_none"), TEXT));
             if (stage < 4) lines.add(Line.of(Component.translatable("gui.adaptationwheel.benefit.effect_next", stage + 1, entry.protections().percent(stage + 1)), MUTED));
@@ -560,7 +552,7 @@ public final class AdaptationScreen extends Screen {
 
     private void toggleEntry(String key,boolean enabled) {
         if(key.equals(FpsAdaptation.KEY)) FpsAdaptation.setEnabled(enabled);
-        else WheelNetwork.setEnabled(key,enabled);
+        else WheelNetwork.toggle(key);
     }
 
     /** Opens the details of a visible row (or selects it when they are shown beside the list); also used by the screenshot probe. */
@@ -732,7 +724,7 @@ public final class AdaptationScreen extends Screen {
         }
     }
 
-    /** «Изучаются 2 ———»: a group's name, its count and a rule to the right edge. */
+    /** «Изучаются 2 ---»: a group's name, its count and a rule to the right edge. */
     private void renderHeading(GuiGraphics g, int head, int left, int y, int right) {
         int textY = y + (layout.compact ? 2 : 3);
         String label = Component.translatable("gui.adaptationwheel.group." + GROUPS[rows.headGroup(head)]).getString();
@@ -815,7 +807,7 @@ public final class AdaptationScreen extends Screen {
 
     /** Russian form of a word after a number: key.one, key.few or key.many. */
     private static Component plural(String key, int count, Object... args) {
-        return Component.translatable(key + "." + LearningLayout.plural(count).name().toLowerCase(Locale.ROOT), args);
+        return Component.translatable(key + "." + LearningScreen.pluralSuffix(count), args);
     }
 
     /** «за эту игру: 4 этапа пройдено · 1 завершена · 2 новых», numbers bright; short: «4 этапа · 1 завершена». */
@@ -1276,13 +1268,19 @@ public final class AdaptationScreen extends Screen {
             WheelEntry learned = entry.learned();
             sections.add(new Section(Component.translatable("gui.adaptationwheel.section.benefit"), benefitLines(entry)));
             List<Line> how = new ArrayList<>();
+            String createHint = CreateHazards.hintKey(key);
+            if (!createHint.isEmpty()) how.add(Line.of(key.equals(CreateHazards.CRUSH)
+                    ? Component.translatable(createHint, Component.keybind("key.sneak"))
+                    : Component.translatable(createHint), TEXT));
             var mechanic=MetaMechanic.fromKey(key);
             if(mechanic!=null){
                 how.add(Line.of(Component.translatable(mechanic.hintKey()), TEXT));
+                if(mechanic==MetaMechanic.FISHING_LUCK && learned!=null && learned.stage()>=4)
+                    how.add(Line.of(Component.translatable("meta.adaptationwheel.fishing_luck.bounty",TrailClient.bounty()), MUTED));
                 for(Component line:OutsideClient.details(mechanic))how.add(Line.of(line, MUTED));
             }
             if(key.equals(FpsAdaptation.KEY)) {
-                how.add(Line.of(Component.translatable("adaptationwheel.fps.explained"), TEXT));
+                how.add(Line.of(FpsAdaptation.explanation(), TEXT));
                 how.add(Line.of(Component.translatable("adaptationwheel.fps.sample",FpsAdaptation.measuredFps()), MUTED));
                 how.add(Line.of(Component.translatable(FpsAdaptation.optimizerAvailable()?"adaptationwheel.fps.available":"adaptationwheel.fps.missing"), MUTED));
             }
@@ -1417,15 +1415,14 @@ public final class AdaptationScreen extends Screen {
             lines.add(Line.of(Component.translatable("gui.adaptationwheel.analysis.origin",Component.translatable("analysis.adaptationwheel.kind."+info.kind()),info.observations()), MUTED));
             if(!insight.previousProfile().isEmpty())lines.add(Line.of(Component.translatable("analysis.adaptationwheel.revised",Component.translatable(AdaptationProfile.valueOf(insight.previousProfile()).translationKey()),Component.translatable(AdaptationProfile.valueOf(insight.revisedProfile()).translationKey())), MUTED));
             if(insight.variants()>0){
-                lines.add(Line.of(Component.translatable("analysis.adaptationwheel.identity",insight.variants(),insight.owner().isEmpty()?"—":insight.owner(),insight.direct().isEmpty()?"—":insight.direct(),insight.damage().isEmpty()?"—":insight.damage()), MUTED));
-                lines.add(Line.of(Component.translatable("analysis.adaptationwheel.context",Component.translatable("analysis.adaptationwheel.range."+insight.range()),insight.effects().isEmpty()?"—":insight.effects()), MUTED));
+                lines.add(Line.of(Component.translatable("analysis.adaptationwheel.identity",insight.variants(),insight.owner().isEmpty()?"-":insight.owner(),insight.direct().isEmpty()?"-":insight.direct(),insight.damage().isEmpty()?"-":insight.damage()), MUTED));
+                lines.add(Line.of(Component.translatable("analysis.adaptationwheel.context",Component.translatable("analysis.adaptationwheel.range."+insight.range()),insight.effects().isEmpty()?"-":insight.effects()), MUTED));
             }
             if(insight.verified()>0||insight.leaks()>0)lines.add(Line.of(Component.translatable("analysis.adaptationwheel.protection",insight.verified(),insight.leaks(),String.format(Locale.ROOT,"%.2f",insight.maxLeak())), insight.leaks()>0?WARN:MUTED));
             if(insight.leaks()>0)lines.add(Line.of(Component.translatable("analysis.adaptationwheel.leak_explained"), FAINT));
             if(!insight.flow().isEmpty())lines.add(Line.of(Component.translatable("analysis.adaptationwheel.flow",flowLabel(insight.flow())), MUTED));
             if(!insight.phase().isEmpty())lines.add(Line.of(Component.translatable("analysis.adaptationwheel.phase",phaseLabel(insight.phase())), MUTED));
             if(insight.intervalTicks()>0)lines.add(Line.of(Component.translatable("analysis.adaptationwheel.interval",String.format(Locale.ROOT,"%.1f",insight.intervalTicks()/20.0)), MUTED));
-            if(!insight.predicted().isEmpty())lines.add(Line.of(Component.translatable("analysis.adaptationwheel.next",flowLabel(insight.predicted())), MUTED));
             if(info.kind().equals("effect"))lines.add(Line.of(Component.translatable("gui.adaptationwheel.analysis.effect_severity"), FAINT));
             lines.add(Line.of(Component.translatable("analysis.adaptationwheel.advisor."+insight.advisor()), FAINT));
             return lines;
@@ -1597,7 +1594,7 @@ public final class AdaptationScreen extends Screen {
                 progress = learned.pending() ? progress(learned, state, partialTick) : finished ? 1 : 0;
                 hint = Component.translatable("gui.adaptationwheel.card.hint_off");
             } else if (fps) {
-                first.add(part(progressLine(learned), finished ? GOOD : TEXT));
+                first.add(part(Component.translatable("adaptationwheel.fps.done"), finished ? GOOD : TEXT));
                 progress = progress(learned, state, partialTick);
             } else if (finished) {
                 first.add(part(total == 5 ? Component.translatable("gui.adaptationwheel.card.done_five")
@@ -1672,7 +1669,7 @@ public final class AdaptationScreen extends Screen {
                 bar(g, x, y, segment, 6, i < earned ? 1 : current ? running : 0, (i < earned || current) && on ? shade : dim(shade));
                 Component label = i == 4 ? Component.translatable("gui.adaptationwheel.stage_existence")
                         : entry.protects() ? Component.translatable("gui.adaptationwheel.stage_protection", i + 1,
-                                learned != null ? learned.protections().percent(i + 1) : StageProtections.DEFAULTS.percent(i + 1))
+                                (learned != null ? learned.protections() : entry.catalogue().protections()).percent(i + 1))
                         : Component.translatable("gui.adaptationwheel.stage_number", i + 1);
                 String text = (i < earned ? "✓ " : "") + label.getString();
                 g.drawString(font, fit(font, text, segment), x, y + 9, i < earned ? TEXT : current ? GOLD : MUTED, false);
@@ -2091,7 +2088,7 @@ public final class AdaptationScreen extends Screen {
             return String.join(", ", names.subList(0, names.size() - 1)) + and + names.get(names.size() - 1);
         }
 
-        /** «Холод и Взрывы — 20%» when they share the protection, else «Холод — 20%, Взрывы — 30%». */
+        /** «Холод и Взрывы - 20%» when they share the protection, else «Холод - 20%, Взрывы - 30%». */
         private String lowText(List<WheelSummary.Category> low, boolean only) {
             String key = only ? "gui.adaptationwheel.summary.weak.low_only" : "gui.adaptationwheel.summary.weak.low";
             boolean same = low.stream().allMatch(c -> c.best() == low.get(0).best());

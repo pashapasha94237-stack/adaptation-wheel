@@ -5,7 +5,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import org.lwjgl.glfw.GLFW;
+import ru.pasha.adaptationwheel.net.SwordAbilityNetwork;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.phys.Vec3;
@@ -24,6 +25,7 @@ import ru.pasha.adaptationwheel.server.WorldSlash;
 @Mod.EventBusSubscriber(modid=AdaptationWheel.MOD_ID,value=Dist.CLIENT)
 public final class WorldSlashPreview {
     private static LocalPlayer pressedFor;
+    private static int aimingSlot=-1;
 
     private WorldSlashPreview() {}
 
@@ -43,23 +45,39 @@ public final class WorldSlashPreview {
         // Consume automatic repetitions until key-up, even if the server canceled the aim or the slot changed.
         if(repeat)return;
         pressedFor=player;
+        aimingSlot=!player.isShiftKeyDown()&&WorldSlash.selected(sword)?player.getInventory().selected:-1;
         mc.gameMode.useItem(player,InteractionHand.MAIN_HAND);
+        if(!mc.options.keyUse.isDown())finishPress(mc);
     }
 
     @SubscribeEvent
     public static void beforeInput(TickEvent.ClientTickEvent event) {
         if(event.phase!=TickEvent.Phase.START||pressedFor==null)return;
         var mc=Minecraft.getInstance();
-        if(mc.player!=pressedFor) {
-            pressedFor=null;
-        } else if(!mc.options.keyUse.isDown()) {
-            var player=pressedFor;
-            pressedFor=null;
-            // Vanilla's release packet has no rotation. Send the final view before it rather than waiting
-            // for the periodic movement update, which can run after input.
-            if(usingSlash(player))
-                player.connection.send(new ServerboundMovePlayerPacket.Rot(player.getYRot(),player.getXRot(),player.onGround()));
-        }
+        if(mc.player!=pressedFor||!mc.options.keyUse.isDown())finishPress(mc);
+    }
+
+    @SubscribeEvent
+    public static void mouseReleased(InputEvent.MouseButton.Post event) {
+        var mc=Minecraft.getInstance();
+        if(event.getAction()==GLFW.GLFW_RELEASE&&mc.options.keyUse.matchesMouse(event.getButton()))finishPress(mc);
+    }
+
+    @SubscribeEvent
+    public static void keyReleased(InputEvent.Key event) {
+        var mc=Minecraft.getInstance();
+        if(event.getAction()==GLFW.GLFW_RELEASE&&mc.options.keyUse.matches(event.getKey(),event.getScanCode()))finishPress(mc);
+    }
+
+    private static void finishPress(Minecraft mc) {
+        var player=pressedFor;
+        int slot=aimingSlot;
+        pressedFor=null;
+        aimingSlot=-1;
+        // A quick key-up is authoritative even while the server's use-item acknowledgement is in flight.
+        if(player!=null&&player==mc.player&&slot==player.getInventory().selected
+                &&player.getMainHandItem().getItem() instanceof ExterminationSwordItem&&WorldSlash.selected(player.getMainHandItem()))
+            SwordAbilityNetwork.releaseSlash(slot,player.getYRot(),player.getXRot());
     }
 
     private static boolean usingSlash(LocalPlayer player) {

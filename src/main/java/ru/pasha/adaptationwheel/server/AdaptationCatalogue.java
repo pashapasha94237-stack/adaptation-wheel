@@ -12,6 +12,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import ru.pasha.adaptationwheel.core.AdaptationProfile;
+import ru.pasha.adaptationwheel.core.CreateHazards;
 import ru.pasha.adaptationwheel.net.CatalogueEntry;
 
 import java.util.Comparator;
@@ -47,6 +48,8 @@ public final class AdaptationCatalogue {
         T2SCompatibility.addCatalogue(entries);
         JujutsuCompatibility.addCatalogue(entries);
         for(var entry:ModAttackCompatibility.catalogue())entries.put(entry.key(),entry);
+        if (BuiltInRegistries.BLOCK.containsKey(new ResourceLocation("create", "encased_fan")))
+            put(entries,CreateHazards.AIRFLOW,AdaptationProfile.ENVIRONMENT);
         // Actual exposure can refine an entity's profile (e.g. changed boss health).
         // Its saved profile must beat catalogue guesses.
         for (var snapshot:AdaptationEvents.state(player).snapshots()) {

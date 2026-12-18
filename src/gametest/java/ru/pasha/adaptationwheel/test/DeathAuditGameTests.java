@@ -14,6 +14,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -21,6 +23,10 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import ru.pasha.adaptationwheel.AdaptationWheel;
@@ -168,6 +174,119 @@ public final class DeathAuditGameTests {
         test.assertTrue(queue(replacement).size() == 1 && queue(replacement).getCompound(0).equals(expected),
                 "Respawn and subsequent retries must preserve the unresolved NBT exactly");
         test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "death_retention")
+    public static void workbenchWheelSurvivesOnlyAnAcceptedDeath(GameTestHelper test) {
+        for (GameType mode : new GameType[] {GameType.SURVIVAL, GameType.CREATIVE}) {
+            var original = player(test);
+            original.setGameMode(mode);
+            original.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
+            var wheel = new ItemStack(AdaptationWheel.WHEEL.get());
+            wheel.getOrCreateTag().putUUID("GridOwner", original.getUUID());
+            var table = new CraftingMenu(4, original.getInventory(),
+                    ContainerLevelAccess.create(original.level(), original.blockPosition()));
+            original.containerMenu = table;
+            table.getSlot(9).set(wheel.copy());
+            var ordinary = new ItemStack(Items.EMERALD, 2);
+            ordinary.getOrCreateTag().putUUID("GridOwner", original.getUUID());
+            table.getSlot(1).set(ordinary.copy());
+            var deathSite = original.getBoundingBox().inflate(4);
+            var listener = new RespawnListener(original);
+            MinecraftForge.EVENT_BUS.register(listener);
+            try {
+                original.kill();
+                test.assertTrue(listener.canceled && original.isAlive() && queue(original).isEmpty()
+                        && ItemStack.matches(wheel, table.getSlot(9).getItem()),
+                        "Canceled death must leave the tagged wheel in the workbench");
+                original.invulnerableTime = 0;
+                original.kill();
+                test.assertTrue(original.isDeadOrDying() && table.getSlot(9).getItem().isEmpty(),
+                        "Accepted death must take the actual ingredient before closing the menu");
+                original.doCloseContainer();
+                var players = original.server.getPlayerList();
+                var replacement = players.respawn(original, false);
+                try {
+                    retryRetention(replacement);
+                    test.assertTrue(replacement.getInventory().countItem(AdaptationWheel.WHEEL.get()) == 1
+                            && replacement.getInventory().contains(wheel) && queue(replacement).isEmpty(),
+                            "Exactly one wheel with its original NBT must survive in " + mode);
+                    test.assertTrue(original.level().getEntitiesOfClass(ItemEntity.class,
+                            deathSite, e -> ItemStack.isSameItemSameTags(e.getItem(), wheel)).isEmpty(),
+                            "The same workbench wheel must not also be on the ground");
+                    var drops = original.level().getEntitiesOfClass(ItemEntity.class, deathSite,
+                            e -> ItemStack.isSameItemSameTags(e.getItem(), ordinary));
+                    test.assertTrue(drops.size() == 1 && ItemStack.matches(drops.get(0).getItem(), ordinary)
+                            && replacement.getInventory().countItem(Items.EMERALD) == 0,
+                            "The ordinary ingredient must follow the vanilla drop path exactly once");
+                    drops.forEach(ItemEntity::discard);
+                } finally {
+                    players.remove(replacement);
+                }
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(listener);
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "death_retention")
+    public static void occupiedHotbarSlotCannotDisplaceAnotherRetainedItem(GameTestHelper test) {
+        for (GameType mode : new GameType[] {GameType.SURVIVAL, GameType.CREATIVE}) {
+            var original = player(test);
+            original.setGameMode(mode);
+            AdaptationEvents.state(original).setStage(MetaMechanic.KEEP_ITEMS.key, 4, AdaptationProfile.ENVIRONMENT);
+            var sword = new ItemStack(Items.IRON_SWORD);
+            sword.setDamageValue(7);
+            sword.getOrCreateTag().putUUID("Owner", original.getUUID());
+            var bow = new ItemStack(Items.BOW);
+            bow.setDamageValue(11);
+            original.getInventory().setItem(0, sword.copy());
+            original.getInventory().setItem(1, bow.copy());
+            original.kill();
+            var listener = new RespawnListener(original);
+            MinecraftForge.EVENT_BUS.register(listener);
+            try {
+                var players = original.server.getPlayerList();
+                var replacement = players.respawn(original, false);
+                try {
+                    retryRetention(replacement);
+                    var inv = replacement.getInventory();
+                    test.assertTrue(inv.getItem(0).is(Items.COMPASS) && ItemStack.matches(bow, inv.getItem(1))
+                            && ItemStack.matches(sword, inv.getItem(2)) && inv.countItem(Items.IRON_SWORD) == 1
+                            && inv.countItem(Items.BOW) == 1 && queue(replacement).isEmpty(),
+                            "A slot occupied during Clone must displace only its own stack in " + mode);
+                } finally {
+                    players.remove(replacement);
+                }
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(listener);
+            }
+        }
+        test.succeed();
+    }
+
+    public static final class RespawnListener {
+        private final ServerPlayer original;
+        private boolean canceled;
+
+        RespawnListener(ServerPlayer original) {
+            this.original = original;
+        }
+
+        @SubscribeEvent(priority = EventPriority.LOWEST)
+        public void cancelFirstDeath(LivingDeathEvent event) {
+            if (event.getEntity() == original && !canceled) {
+                canceled = true;
+                original.setHealth(4);
+                event.setCanceled(true);
+            }
+        }
+
+        @SubscribeEvent(priority = EventPriority.HIGH)
+        public void occupySlot(PlayerEvent.Clone event) {
+            if (event.getOriginal() == original) event.getEntity().getInventory().setItem(0, new ItemStack(Items.COMPASS));
+        }
     }
 
     private static ListTag queue(ServerPlayer player) {

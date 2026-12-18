@@ -43,8 +43,8 @@ import ru.pasha.adaptationwheel.server.AdaptationEvents;
 import ru.pasha.adaptationwheel.server.DamageCategories;
 import ru.pasha.adaptationwheel.server.LearningController;
 import ru.pasha.adaptationwheel.server.ModAttackCompatibility;
-import ru.pasha.adaptationwheel.server.ObservedAbilities;
 import ru.pasha.adaptationwheel.server.SmartAttackAnalyzer;
+import ru.pasha.gametest.DamageCaller;
 
 import java.util.List;
 import java.util.Map;
@@ -88,7 +88,9 @@ public final class ClassifierGameTests {
         check(h,exposures.get(1).key().equals("damage:adaptationwheel:light_beam")
                 && exposures.get(1).profile()==AdaptationProfile.LIGHT,"Named light remains LIGHT even with generic projectile tag");
         TestPlayer p=new TestPlayer(h.getLevel());p.damage(beam,1);tick(p);
-        var saved=AdaptationEvents.loadState(p).snapshots();
+        var restored=new TestPlayer(h.getLevel());
+        restored.load(p.saveWithoutId(new CompoundTag()));
+        var saved=AdaptationEvents.loadState(restored).snapshots();
         check(h,saved.stream().anyMatch(e -> e.key().equals("damage:adaptationwheel:light_beam") && e.profile()==AdaptationProfile.LIGHT),
                 "Actual mod damage persists its inferred LIGHT profile");
         check(h,saved.stream().anyMatch(e -> e.key().equals("mob:minecraft:zombie") && e.profile()==AdaptationProfile.LIGHT),
@@ -390,19 +392,16 @@ public final class ClassifierGameTests {
     @GameTest(template="empty",timeoutTicks=40)
     public static void anonymousDamageIsSplitByMod(GameTestHelper h) {
         var generic=h.getLevel().damageSources().generic();
-        try{
-            TestPlayer p=new TestPlayer(h.getLevel());
-            ObservedAbilities.callerForTests(() -> "moda");p.damage(generic,1);tick(p);
-            ObservedAbilities.callerForTests(() -> "modb");p.damage(generic,1);tick(p);
-            var keys=keys(p);
-            check(h,keys.contains("attack:moda:unowned/minecraft/generic")&&keys.contains("attack:modb:unowned/minecraft/generic"),"Each mod needs its own row: "+keys);
-            check(h,!keys.contains("damage:minecraft:generic"),"The shared row must not start beside them: "+keys);
-            var name=DamageCategories.displayName("attack:moda:unowned/minecraft/generic").getContents();
-            check(h,name instanceof net.minecraft.network.chat.contents.TranslatableContents row&&row.getKey().equals("analysis.adaptationwheel.unowned_ability"),"The row has a readable name");
-            ObservedAbilities.callerForTests(() -> null);
-            TestPlayer plain=new TestPlayer(h.getLevel());plain.damage(generic,1);tick(plain);
-            check(h,keys(plain).contains("damage:minecraft:generic"),"With no mod on the stack the shared row stays");
-        }finally{ObservedAbilities.callerForTests(null);}
+        TestPlayer p=new TestPlayer(h.getLevel());
+        DamageCaller.hit("moda",() -> p.damage(generic,1));tick(p);
+        DamageCaller.hit("modb",() -> p.damage(generic,1));tick(p);
+        var keys=keys(p);
+        check(h,keys.contains("attack:moda:unowned/minecraft/generic")&&keys.contains("attack:modb:unowned/minecraft/generic"),"Each mod needs its own row: "+keys);
+        check(h,!keys.contains("damage:minecraft:generic"),"The shared row must not start beside them: "+keys);
+        var name=DamageCategories.displayName("attack:moda:unowned/minecraft/generic").getContents();
+        check(h,name instanceof net.minecraft.network.chat.contents.TranslatableContents row&&row.getKey().equals("analysis.adaptationwheel.unowned_ability"),"The row has a readable name");
+        TestPlayer plain=new TestPlayer(h.getLevel());plain.damage(generic,1);tick(plain);
+        check(h,keys(plain).contains("damage:minecraft:generic"),"With no mod on the stack the shared row stays");
         h.succeed();
     }
 

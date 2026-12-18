@@ -1,10 +1,12 @@
 package ru.pasha.adaptationwheel.core;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /** Local factual research and empirical recall. Contains no game objects, stages or protection. */
 public final class ResearchMemory {
     public static final int COUNT_LIMIT=Integer.MAX_VALUE;
+    private static final int MAX_EVIDENCE_REVISIONS = 9;
 
     public record Fact(String key,AdaptationProfile profile,int confidence,String source,String definition) {
         public Fact(String key,AdaptationProfile profile,int confidence,String source){
@@ -27,7 +29,11 @@ public final class ResearchMemory {
     public record Proposal(AdaptationProfile profile,int confidence,int support,String reason) {}
     /** trustedObservations is the consecutive factual support for the current profile, not lifetime support. */
     public record Sample(Context context,AdaptationProfile profile,int observations,int trustedObservations,
-                         int contradictions,double meanRaw,double meanActual,double meanFraction) {
+                         int contradictions,double meanRaw,double meanActual,double meanFraction,List<UUID> evidenceRevisions) {
+        public Sample(Context context, AdaptationProfile profile, int observations, int trustedObservations,
+                      int contradictions, double meanRaw, double meanActual, double meanFraction) {
+            this(context, profile, observations, trustedObservations, contradictions, meanRaw, meanActual, meanFraction, List.of());
+        }
         public Sample {
             Objects.requireNonNull(context);Objects.requireNonNull(profile);
             observations=bound(observations,COUNT_LIMIT);
@@ -35,6 +41,8 @@ public final class ResearchMemory {
             contradictions=bound(contradictions,observations);
             meanRaw=finite(meanRaw,1_000_000);meanActual=finite(meanActual,1_000_000);
             meanFraction=finite(meanFraction,1);
+            evidenceRevisions = evidenceRevisions == null ? List.of()
+                    : evidenceRevisions.stream().filter(Objects::nonNull).distinct().limit(MAX_EVIDENCE_REVISIONS).toList();
         }
     }
     private record Signature(String owner,String direct,String effects,String phase,String range) {
@@ -79,8 +87,9 @@ public final class ResearchMemory {
         AdaptationProfile correction=null;boolean confirmed=false;
         for(Context context:contexts){
             Sample sample=observed.get(context);
-            if(sample==null||sample.trustedObservations()==0)continue;
-            if(sample.contradictions()>0&&sample.trustedObservations()<3)return null;
+            if(sample==null)continue;
+            if(unresolved(sample))return null;
+            if(sample.trustedObservations()==0)continue;
             if(correction!=null&&correction!=sample.profile())return null;
             correction=sample.profile();confirmed|=sample.trustedObservations()>=3;
         }
@@ -108,7 +117,19 @@ public final class ResearchMemory {
         if(old!=null&&(raw>0||actual>0)){
             meanRaw+=(raw-meanRaw)*weight;meanActual+=(actual-meanActual)*weight;meanFraction+=(fraction-meanFraction)*weight;
         }
-        put(new Sample(context,current,count,support,contradictions,meanRaw,meanActual,meanFraction));
+        List<UUID> evidenceRevisions = old == null ? List.of() : old.evidenceRevisions();
+        if ((trusted && evidenceRevisions.isEmpty())
+                || old != null && (old.profile() != current || old.contradictions() != contradictions)) {
+            evidenceRevisions = advanceEvidence(evidenceRevisions);
+        }
+        put(new Sample(context,current,count,support,contradictions,meanRaw,meanActual,meanFraction,evidenceRevisions));
+    }
+    /** A correction supersedes the earlier evidence it was based on, including after a save/import. */
+    private static List<UUID> advanceEvidence(List<UUID> previous) {
+        var revisions = new ArrayList<UUID>(MAX_EVIDENCE_REVISIONS);
+        revisions.add(UUID.randomUUID());
+        revisions.addAll(previous.subList(0, Math.min(MAX_EVIDENCE_REVISIONS - 1, previous.size())));
+        return revisions;
     }
     private void put(Sample sample){
         Context c=sample.context();if(c.key().isBlank()||sample.observations()==0)return;
@@ -117,19 +138,26 @@ public final class ResearchMemory {
         sources.computeIfAbsent(c.key(),ignored->new LinkedHashSet<>()).add(c);
         voteCache.remove(signature);
     }
-    public Proposal infer(Context context){
+    public Proposal infer(Context context){return infer(context,context);}
+    /** An alias may have its own prepared hint while the impact was measured under its damage definition. */
+    public Proposal infer(Context context,Context measuredContext){
         if(context==null||context.key().isBlank())return null;
         Sample self=observed.get(context);Fact exact=fact(context.key());
         if(exact!=null){
-            if(strength(exact.source())==1&&self!=null){
-                if(self.contradictions()>0&&self.trustedObservations()<3)return null;
-                if(self.trustedObservations()>0&&self.profile()!=exact.profile())
+            if(strength(exact.source())==1){
+                Sample measured=observed.getOrDefault(measuredContext,self);
+                if(measured!=null&&unresolved(measured))return null;
+                if(self!=null&&self.trustedObservations()>0&&self.profile()!=exact.profile())
                     return self.trustedObservations()>=3?empirical(self):null;
             }
             return new Proposal(exact.profile(),Math.min(82,exact.confidence()),1,strength(exact.source())==1?"learned.pretrained":"learned.research");
         }
-        // Do not bypass explicit ambiguity by falling back to a single experiential guess.
-        if(imported.containsKey(context.key()))return null;
+        // A disputed global label can still have distinct, confirmed answers at different ranges or phases.
+        Bucket disputed=imported.get(context.key());
+        if(disputed!=null){
+            if(self!=null&&self.trustedObservations()>=3&&disputed.rows.containsKey(self.profile()))return empirical(self);
+            return null;
+        }
         if(self!=null&&self.contradictions()>0&&self.trustedObservations()<3)return null;
         if(self!=null&&self.trustedObservations()>=3)
             return empirical(self);
@@ -189,21 +217,24 @@ public final class ResearchMemory {
     }
     private static Sample mergeSample(Sample left,Sample right){
         if(left.equals(right))return left;
+        if (supersedes(left, right)) return left;
+        if (supersedes(right, left)) return right;
         int observations=Math.max(left.observations(),right.observations());
         int contradictions=Math.max(left.contradictions(),right.contradictions());
         boolean leftPending=unresolved(left),rightPending=unresolved(right);
+        boolean sameRevision = !left.evidenceRevisions().isEmpty() && !right.evidenceRevisions().isEmpty()
+                && left.evidenceRevisions().get(0).equals(right.evidenceRevisions().get(0));
         AdaptationProfile profile;
         int support;
         if(left.profile()==right.profile()){
             profile=left.profile();
             // An old confident copy cannot clear a subsequent unresolved correction.
             // At most the fresh support already present in an unresolved copy survives.
-            support=leftPending||rightPending
+            support=!sameRevision&&(leftPending||rightPending)
                     ?Math.max(leftPending?left.trustedObservations():0,rightPending?right.trustedObservations():0)
                     :Math.max(left.trustedObservations(),right.trustedObservations());
         }else if(left.trustedObservations()>0&&right.trustedObservations()>0){
-            // No event ordering/unique IDs exist in this fixed persistence format.
-            // Keep a deterministic placeholder but abstain until three NEW factual events.
+            // Independent or legacy histories must abstain until three new factual events.
             profile=firstProfile(left.profile(),right.profile());support=0;
             contradictions=Math.max(1,contradictions);
         }else if(leftPending||rightPending){
@@ -223,7 +254,28 @@ public final class ResearchMemory {
         // Retain the conservative outcome envelope instead, with max (never summed) counts.
         return new Sample(left.context(),profile,observations,support,contradictions,
                 Math.max(left.meanRaw(),right.meanRaw()),Math.max(left.meanActual(),right.meanActual()),
-                Math.max(left.meanFraction(),right.meanFraction()));
+                Math.max(left.meanFraction(),right.meanFraction()),
+                mergedEvidence(left.evidenceRevisions(), right.evidenceRevisions()));
+    }
+    private static boolean supersedes(Sample newer, Sample older) {
+        var history = newer.evidenceRevisions();
+        return newer.observations() >= older.observations() && history.size() > 1 && !older.evidenceRevisions().isEmpty()
+                && history.subList(1, history.size()).contains(older.evidenceRevisions().get(0));
+    }
+    private static List<UUID> mergedEvidence(List<UUID> left, List<UUID> right) {
+        if (left.equals(right)) return left;
+        if (left.isEmpty() || right.isEmpty()) return List.of(); // Legacy evidence has unknown ancestry.
+        var heads = new TreeSet<>(List.of(left.get(0), right.get(0)));
+        var result = new LinkedHashSet<UUID>();
+        if (heads.size() > 1) {
+            // Ensure importing the same pair produces exactly the same lineage.
+            result.add(UUID.nameUUIDFromBytes(heads.toString().getBytes(StandardCharsets.UTF_8)));
+        }
+        result.addAll(heads);
+        var ancestors = new TreeSet<>(left.subList(1, left.size()));
+        ancestors.addAll(right.subList(1, right.size()));
+        result.addAll(ancestors);
+        return result.stream().limit(MAX_EVIDENCE_REVISIONS).toList();
     }
     private static boolean unresolved(Sample sample){return sample.contradictions()>0&&sample.trustedObservations()<3;}
     private static AdaptationProfile firstProfile(AdaptationProfile left,AdaptationProfile right){

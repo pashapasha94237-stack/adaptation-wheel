@@ -16,6 +16,7 @@ import net.minecraft.world.entity.projectile.*;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
@@ -374,6 +375,128 @@ public final class ExterminationSwordGameTests {
                 && Math.abs(right[i].z-left[i].z)<1e-5,"Both handedness settings must mirror the physical worn blade");
         h.succeed();
     }
+    @GameTest(template = "empty", batch = "sword_grounded_arrow")
+    public static void raisedBladeIgnoresAnAlreadyEmbeddedArrow(GameTestHelper h) {
+        var level = h.getLevel();
+        var stone = h.absolutePos(new BlockPos(2, 4, 2));
+        var previous = level.getBlockState(stone);
+        var defender = new TestPlayer(level);
+        var skeleton = EntityType.SKELETON.create(level);
+        var arrow = EntityType.ARROW.create(level);
+        try {
+            level.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
+            skeleton.setPos(stone.getX() + .5, stone.getY() + 4, stone.getZ() + .08);
+            arrow.setOwner(skeleton);
+            arrow.setPos(stone.getX() + .5, stone.getY() + 1.65, stone.getZ() + .08);
+            arrow.setDeltaMovement(0, -1.2, 0);
+            h.assertTrue(level.addFreshEntity(arrow), "The ordinary skeleton arrow must be in the level");
+            arrow.tick();
+            Vec3 lodged = arrow.position();
+            arrow.tick();
+            arrow.tick();
+            h.assertTrue(arrow.saveWithoutId(new CompoundTag()).getBoolean("inGround")
+                            && arrow.position().distanceToSqr(lodged) < 1e-10,
+                    "Vanilla must lodge the arrow in solid stone and leave it motionless for two ticks");
+
+            learn(defender, skeleton);
+            defender.setYRot(0);
+            defender.setXRot(-25);
+            defender.setPos(stone.getX(), stone.getY(), stone.getZ());
+            var edge = BladeGuard.edge(defender);
+            var middle = edge[0].add(edge[1]).scale(.5);
+            defender.setPos(defender.position().add(lodged.subtract(middle)));
+            h.assertTrue(level.noCollision(defender), "The wearer must fit beside the block");
+            h.assertTrue(level.getEntitiesOfClass(arrow.getClass(), defender.getBoundingBox().inflate(8)).contains(arrow),
+                    "The embedded arrow must be inside the normal server sweep");
+            // Same entry as ProjectileParry.tick for a raised blade. No synthetic impact event.
+            int before = defender.getUseItem().getDamageValue();
+            boolean reflected = ProjectileParry.tryParry(arrow, defender);
+            int spent = defender.getUseItem().getDamageValue() - before;
+            boolean stillEmbedded = arrow.saveWithoutId(new CompoundTag()).getBoolean("inGround");
+            h.assertTrue(!reflected && stillEmbedded && arrow.getOwner() == skeleton && spent == 0,
+                    "An embedded arrow must retain its owner and cost no durability");
+        } finally {
+            arrow.discard();
+            level.setBlockAndUpdate(stone, previous);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty")
+    public static void reflectedShulkerBulletHomesOnItsShooter(GameTestHelper h) {
+        var level=h.getLevel();
+        var defender=new TestPlayer(level);
+        var shulker=EntityType.SHULKER.create(level);
+        shulker.setPos(defender.position().add(0,0,8));
+        learn(defender,shulker);
+        var shot=new ShulkerBullet(level,shulker,defender,net.minecraft.core.Direction.Axis.Y);
+        aimAtBlade(shot,defender,1,1);
+        h.assertTrue(shot.saveWithoutId(new CompoundTag()).getUUID("Target").equals(defender.getUUID()),
+                "The incoming bullet must home on the defender");
+        h.assertTrue(ProjectileParry.tryParry(shot,defender),"The raised sword must reflect the bullet");
+        shot.tick();
+        var data=shot.saveWithoutId(new CompoundTag());
+        h.assertTrue(shot.getOwner()==defender&&data.hasUUID("Target")&&data.getUUID("Target").equals(shulker.getUUID()),
+                "Vanilla homing must keep the original shooter as the reflected bullet's target");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void movingBladeMustReachTheOriginalPathWithEitherArm(GameTestHelper h) {
+        TestPlayer player = new TestPlayer(h.getLevel());
+        var skeleton = EntityType.SKELETON.create(h.getLevel());
+        skeleton.setPos(0,100,8);
+        learn(player, skeleton);
+        for (var arm : HumanoidArm.values()) {
+            player.setMainArm(arm);
+            for (double y : new double[]{.24, .67, 1.22, 1.74, 1.95}) {
+                for (double x : new double[]{-.22, .21}) {
+                    var shot = arrow(player, skeleton, true);
+                    Vec3 start = player.position().add(x,y,1.8);
+                    Vec3 end = player.position().add(x,y,0);
+                    shot.setPos(start);
+                    shot.setDeltaMovement(end.subtract(start));
+                    var plan = BladeGuard.predict(shot, player);
+                    String location = arm+" x="+x+" y="+y;
+                    check(h,plan != null, "Missing intercept " + location);
+                    for (float turn : new float[]{-1.2F, -.35F, 0, .35F, 1.2F}) {
+                        var p = plan.pose();
+                        var r = p.relativeToBody(turn);
+                        var expected = new org.joml.Matrix3f().rotationY(turn).rotateZYX(p.roll(), p.yaw(), p.pitch());
+                        var rendered = new org.joml.Matrix3f().rotationZYX(r.roll(), r.yaw(), r.pitch());
+                        check(h,expected.equals(rendered, .0001F), "Third-person pose differs at " + location + " turn " + turn);
+                    }
+                    BladeGuard.move(player,plan.pose(),false);
+                    Vec3 hit = ProjectileParry.contact(shot,player);
+                    check(h,hit != null && hit.z > 0 && hit.z < start.z
+                            && Math.abs(hit.x-start.x) < 1e-6 && Math.abs(hit.y-start.y) < 1e-6,
+                            "The blade must intersect the unchanged shot segment " + location);
+                }
+            }
+        }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",timeoutTicks=60)
+    public static void manualParryUsesSightOnlyOnContactAndForgetsOnRelease(GameTestHelper h) {
+        TestPlayer player = new TestPlayer(h.getLevel());
+        var skeleton = EntityType.SKELETON.create(h.getLevel());
+        skeleton.setPos(5,100,9);
+        learn(player,skeleton);
+        ParryAim.setManual(player,true);
+        var shot = arrow(player,skeleton,true);
+        aimAtBlade(shot,player,1,1.5);
+        check(h,ProjectileParry.tryParry(shot,player),"The manually aimed shot must touch the blade");
+        player.stopUsingItem();
+        player.startUsingItem(InteractionHand.MAIN_HAND);
+        check(h,!ParryAim.manual(player),"Lowering the blade clears the manual key");
+        h.runAfterDelay(3,()->{
+            check(h,shot.getDeltaMovement().z>0 && Math.abs(shot.getDeltaMovement().x)<.05,
+                    "The arrow must travel down the selected sight line");
+            h.succeed();
+        });
+    }
+
     private static Vec3 bladeCentre(TestPlayer player) {
         var edge = BladeGuard.edge(player);
         return edge[0].add(edge[1]).scale(0.5);

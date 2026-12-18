@@ -23,6 +23,7 @@ public final class OutsideSignalsTest {
         check(clock.sample(1_001_000+3_600_000+2000-7_200_000,3_000_000_000L)==-7_200_000,"Backward clock change not measured");
         check(clock.sample(1_001_000+3_600_000+2000-7_200_000+20_000,23_000_000_000L)==0,"A slow tick is not a clock change");
 
+        ru.pasha.adaptationwheel.server.LogWatchTest.run();
         var limiter=new OutsideSignals.RepeatLimiter(3,500,4);
         for(int i=0;i<3;i++)check(limiter.allow("tooltip"),"First repeats suppressed");
         int allowed=0;for(int i=4;i<=1000;i++)if(limiter.allow("tooltip"))allowed++;

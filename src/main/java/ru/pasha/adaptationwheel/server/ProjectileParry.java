@@ -3,6 +3,8 @@ package ru.pasha.adaptationwheel.server;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.WeakHashMap;
+import net.minecraft.core.Direction;
+import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -23,11 +25,13 @@ import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import ru.pasha.adaptationwheel.item.BladeGuard;
+import ru.pasha.adaptationwheel.item.ExterminationSwordItem;
+import ru.pasha.adaptationwheel.net.ParryNetwork;
 import ru.pasha.adaptationwheel.net.WheelNetwork;
 
 /** Sweeps incoming projectiles against the raised blade before vanilla hits the defender's body. */
 public final class ProjectileParry {
-    private record Release(long tick,Vec3 velocity,boolean noGravity) {}
+    private record Release(long tick,Vec3 velocity,boolean noGravity,LivingEntity attacker,int stage) {}
     private static final Map<Projectile,Release> HELD=new WeakHashMap<>();
     private ProjectileParry() {}
 
@@ -39,15 +43,39 @@ public final class ProjectileParry {
             if(shot.level()!=level)continue;
             if(level.getGameTime()>=release.tick()) {
                 shot.setNoGravity(release.noGravity()); shot.setDeltaMovement(release.velocity());
+                if (release.stage() >= 4) ReturnFlight.guide(shot,release.attacker(),release.stage());
                 shot.hurtMarked=true; WheelNetwork.parryProjectile(shot);
                 it.remove();
             } else shot.setDeltaMovement(Vec3.ZERO);
         }
         for(ServerPlayer player:level.players()) {
-            if(!player.isUsingItem() || !player.getUseItem().is(ru.pasha.adaptationwheel.AdaptationWheel.EXTERMINATION_SWORD.get())
-                    || !AdaptationEvents.active(player))continue;
-            for(Projectile shot:level.getEntitiesOfClass(Projectile.class,player.getBoundingBox().inflate(8)))
-                tryParry(shot,player);
+            if (!ExterminationSwordItem.isParrying(player) || !AdaptationEvents.active(player)) continue;
+            var shots = level.getEntitiesOfClass(Projectile.class, player.getBoundingBox().inflate(10));
+            if (shots.isEmpty()) continue;
+            if (!BladeGuard.locked(player)) {
+                BladeGuard.Intercept next = null;
+                Projectile approaching = null;
+                for (Projectile shot : shots) {
+                    if (!(shot.getOwner() instanceof LivingEntity attacker) || HELD.containsKey(shot)
+                            || !ExterminationSwordEvents.learnedGuard(player, attacker) || !incoming(shot, player)) continue;
+                    var intercept = BladeGuard.predict(shot, player);
+                    if (intercept != null && (next == null || intercept.ticks() < next.ticks())) {
+                        next = intercept;
+                        approaching = shot;
+                    }
+                }
+                if (next != null) {
+                    // Settle into the pose before impact. One physical pose for the entire sweep.
+                    float fraction = (float) Math.min(1, (6 - next.ticks()) / 4);
+                    ParryNetwork.pose(player, BladeGuard.rest(player).blend(next.pose(), fraction), false);
+                    // Spawn tracking can reset an arrow's position while the client has already
+                    // applied a tick of gravity. Send its real pre-step velocity during approach.
+                    if (approaching instanceof AbstractArrow && next.ticks() > 1)
+                        level.getChunkSource().broadcast(approaching,
+                                new net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket(approaching));
+                }
+            }
+            for (Projectile shot : shots) tryParry(shot,player);
         }
     }
     public static boolean tryParry(Projectile shot,ServerPlayer player) {
@@ -55,32 +83,45 @@ public final class ProjectileParry {
                 || !ExterminationSwordEvents.learnedGuard(player,attacker))return false;
         Vec3 point=contact(shot,player);
         if(point==null)return false;
-        Vec3 target=attacker.position().add(0,attacker.getBbHeight()*.65,0);
+        var state = AdaptationEvents.state(player);
+        String key = DamageCategories.forEntity(attacker);
+        int stage = state.existenceAdapted(key) ? 5 : state.stage(key);
         double speed=Math.max(.6,Math.min(4,shot.getDeltaMovement().length()));
-        Vec3 returned=target.subtract(point).normalize().scale(speed);
+        var aim = ParryAim.manual(player) ? ParryAim.aim(player, point) : null;
+        Vec3 returned = aim != null ? ReturnFlight.aimed(shot, point, aim.point(), speed)
+                : ReturnFlight.velocity(shot, attacker, point, speed, stage);
+        ParryNetwork.pose(player, BladeGuard.current(player, 0), true);
         GuidedShots.reflected(shot);
+        ReturnFlight.forget(shot);
         if(shot instanceof AbstractArrow) {
             // Vanilla uses the owner for both Loyalty's return and trident pickup.
             Entity owner=shot instanceof ThrownTrident trident && trident.getEntityData().get(TridentData.LOYALTY)>0
                     ?attacker:player;
             applyReflection(shot,owner,point,Vec3.ZERO);
-            HELD.put(shot,new Release(player.level().getGameTime()+2,returned,shot.isNoGravity()));
+            HELD.put(shot,new Release(player.level().getGameTime()+2,returned,shot.isNoGravity(),attacker,aim != null ? 0 : stage));
             shot.setNoGravity(true);
-        } else applyReflection(shot,player,point,returned);
+        } else {
+            applyReflection(shot,player,point,returned);
+            if (shot instanceof ShulkerBullet bullet) ShulkerHoming.retarget(bullet, aim == null ? attacker : aim.entity());
+        }
         shot.hurtMarked=true;
         ExterminationSwordEvents.projectileParried(player,attacker,point);
         WheelNetwork.parryProjectile(shot);
         return true;
     }
 
+    private static boolean incoming(Projectile shot,Player defender) {
+        // FishingHook.setOwner also changes the player's active fishing line.
+        if(shot instanceof FishingHook||GuidedShots.embedded(shot))return false;
+        if(shot instanceof ThrownTrident trident && trident.isNoPhysics())return false;
+        if(shot.getOwner() instanceof Player shooter && !shooter.canHarmPlayer(defender))return false;
+        return shot.getDeltaMovement().dot(defender.getLookAngle()) < -.01;
+    }
+
     /** Shared by the server sweep and client-side impact prediction. */
     public static Vec3 contact(Projectile shot,Player defender) {
-        // FishingHook.setOwner also changes the player's active fishing line.
-        if(shot instanceof FishingHook)return null;
-        if(shot instanceof ThrownTrident trident && trident.isNoPhysics())return null;
-        if(shot.getOwner() instanceof Player shooter && !shooter.canHarmPlayer(defender))return null;
+        if (!incoming(shot, defender)) return null;
         Vec3 velocity=shot.getDeltaMovement();
-        if(velocity.dot(defender.getLookAngle())>=-.01)return null;
         Vec3 start=shot.position();
         Vec3 point=BladeGuard.contact(defender,start,start.add(velocity));
         if(point==null)return null;
@@ -97,6 +138,21 @@ public final class ProjectileParry {
         if(shot instanceof AbstractArrow && shot.getOwner() instanceof Player archer
                 && hit.getEntity() instanceof Player target && !archer.canHarmPlayer(target))return point;
         return null;
+    }
+
+    private static final class ShulkerHoming {
+        private static final java.lang.reflect.Field TARGET=ObfuscationReflectionHelper.findField(ShulkerBullet.class,"f_37312_");
+        private static final Method SELECT_DIRECTION=ObfuscationReflectionHelper.findMethod(ShulkerBullet.class,"m_37348_",Direction.Axis.class);
+
+        static void retarget(ShulkerBullet bullet,LivingEntity attacker) {
+            try {
+                TARGET.set(bullet,attacker);
+                // Replace the old steering vector immediately, allowing vanilla to choose any axis.
+                if (attacker != null) SELECT_DIRECTION.invoke(bullet,(Direction.Axis)null);
+            } catch(ReflectiveOperationException failure) {
+                throw new IllegalStateException("Could not redirect shulker bullet homing",failure);
+            }
+        }
     }
 
     private static final class TridentData {

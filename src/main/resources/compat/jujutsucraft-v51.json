@@ -661,37 +661,37 @@
     },
     "2611": {
       "passive": false,
-      "ru": "Мастерство меча — 1",
+      "ru": "Мастерство меча - 1",
       "en": "Sword Skill-1-",
       "key": "jujutsu.technique.ogi1"
     },
     "2612": {
       "passive": false,
-      "ru": "Мастерство меча — 2",
+      "ru": "Мастерство меча - 2",
       "en": "Sword Skill-2-",
       "key": "jujutsu.technique.ogi2"
     },
     "2613": {
       "passive": false,
-      "ru": "Мастерство меча — 3",
+      "ru": "Мастерство меча - 3",
       "en": "Sword Skill-3-",
       "key": "jujutsu.technique.ogi3"
     },
     "2614": {
       "passive": false,
-      "ru": "Мастерство меча — 4",
+      "ru": "Мастерство меча - 4",
       "en": "Sword Skill-4-",
       "key": "jujutsu.technique.ogi4"
     },
     "2615": {
       "passive": false,
-      "ru": "Мастерство меча — 5",
+      "ru": "Мастерство меча - 5",
       "en": "Sword Skill-5-",
       "key": "jujutsu.technique.ogi5"
     },
     "2619": {
       "passive": false,
-      "ru": "Мастерство меча — Оги",
+      "ru": "Мастерство меча - Оги",
       "en": "Sword Skill-Ogi-",
       "key": "jujutsu.technique.ogi9"
     },
@@ -930,7 +930,7 @@
     },
     "3705": {
       "passive": false,
-      "ru": "Шикигами — голый землекоп",
+      "ru": "Шикигами - голый землекоп",
       "en": "Naked mole-rat Shikigami",
       "key": "entity.jujutsucraft.shikigami_heterocephalus_glaber"
     },

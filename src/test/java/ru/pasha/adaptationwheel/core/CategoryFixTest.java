@@ -11,6 +11,7 @@ public final class CategoryFixTest {
         AdaptationTimings.defaults();
         onlyNameAndTime();
         runningStageKeepsItsShare();
+        roundTripThroughRoundedCategory();
         analyzerKeepsLearning();
         otherRowsStayPut();
         savedAndRestored();
@@ -86,6 +87,20 @@ public final class CategoryFixTest {
         late.setManualCategory(KEY, AdaptationProfile.FIRE);
         check(late.stage(KEY) == 0 && late.snapshot(KEY).work() < late.snapshot(KEY).duration(), "A fix never completes a stage by itself");
         check(late.tick().isEmpty() || late.stage(KEY) == 1, "The stage goes on from where it was");
+    }
+
+    private static void roundTripThroughRoundedCategory() {
+        var state = new AdaptationState();
+        state.applyAnalysis(KEY, new AdaptationAnalysis.Decision(AdaptationProfile.MAGIC,
+                StageDurations.seconds(31, 65, 99, 133, 167), 40, "name.hint", 1, AdaptationAnalysis.Memory.EMPTY, true));
+        state.hit(KEY, false);
+        for (int i = 0; i < 115; i++) state.tick();
+        state.setManualCategory(KEY, AdaptationProfile.ELECTRIC);
+        check(state.snapshot(KEY).duration() == 388, "The electric duration rounds to a whole tick");
+        var saved = AdaptationState.restore(state.enabled(), state.snapshots(), state.revision());
+        saved.setManualCategory(KEY, null);
+        check(saved.snapshot(KEY).duration() == 620 && near(saved.snapshot(KEY).work(), 115),
+                "Canceling a correction after a save must restore the exact original budget and work");
     }
 
     private static void analyzerKeepsLearning() {

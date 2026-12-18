@@ -44,12 +44,12 @@ public final class FpsAdaptationStateTest {
         state.sample(30, 1, true);
         check(state.started(), "Exactly five consecutive seconds starts adaptation");
         close(0, state.currentElapsedSeconds(), "Qualification does not give stage progress");
-        close(10, state.remainingSeconds(), "First stage starts with ten seconds remaining");
+        close(5, state.remainingSeconds(), "First stage starts with five seconds remaining");
     }
 
     private static void exactStageDurations() {
         FpsAdaptationState state = started(30);
-        int[] durations = {10, 25, 40, 55};
+        int[] durations = {5, 10, 15, 25};
         double completedSeconds = 0;
         for (int stage = 0; stage < durations.length; stage++) {
             close(durations[stage], state.currentDurationSeconds(), "Duration of stage " + (stage + 1));
@@ -62,25 +62,25 @@ public final class FpsAdaptationStateTest {
             close(completedSeconds, state.elapsedSeconds(), "Measured elapsed work");
         }
         check(state.completed() && state.level() == 4, "Four stages complete");
-        close(130, state.elapsedSeconds(), "Total work across all four stages");
+        close(55, state.elapsedSeconds(), "Total work across all four stages");
         close(1, state.totalProgress(), "Full total progress");
     }
 
     private static void independentOfFramerate() {
         FpsAdaptationState oneFps = started(1);
         FpsAdaptationState fiftyNineFps = started(59);
-        for (int second = 1; second <= 130; second++) {
+        for (int second = 1; second <= 55; second++) {
             int slowEvent = oneFps.sample(1, 1, true);
             int fasterEvent = fiftyNineFps.sample(59, 1, true);
             check(slowEvent == fasterEvent, "FPS does not multiply stage speed");
             close(oneFps.elapsedSeconds(), fiftyNineFps.elapsedSeconds(), "Equal wall time gives equal work");
         }
-        check(oneFps.completed() && fiftyNineFps.completed(), "Both frame rates take 130 work seconds");
+        check(oneFps.completed() && fiftyNineFps.completed(), "Both frame rates take 55 work seconds");
     }
 
     private static void pausesPreserveEarnedProgress() {
         FpsAdaptationState state = started(30);
-        feed(state, 30, 17);
+        feed(state, 30, 12);
         check(state.level() == 1, "First stage earned");
         close(7, state.currentElapsedSeconds(), "Seven seconds of second stage earned");
         double total = state.totalProgress();
@@ -120,22 +120,22 @@ public final class FpsAdaptationStateTest {
         state.sample(59, 2, true);
         check(state.started(), "Qualification can span bounded windows");
         close(1, state.currentElapsedSeconds(), "Only time after the fifth second becomes progress");
-        for (int sample = 0; sample < 35; sample++) {
+        for (int sample = 0; sample < 15; sample++) {
             state.sample(59, 0.25, true);
         }
         check(state.level() == 0, "Fractional windows do not finish early");
         check(state.sample(59, 0.5, true) == 1, "Fractional window emits completion");
         close(0.25, state.currentElapsedSeconds(), "Boundary overflow carries to next stage");
-        close(10.25 / 130, state.totalProgress(), "Total progress includes completed and current work");
+        close(5.25 / 55, state.totalProgress(), "Total progress includes completed and current work");
     }
 
     private static void resetAndCompletedState() {
         FpsAdaptationState state = started(30);
-        feed(state, 30, 130);
+        feed(state, 30, 55);
         for (int sample = 0; sample < 200; sample++) {
             check(state.sample(1, 1, true) == 0, "No repeated completion events");
         }
-        close(130, state.elapsedSeconds(), "Completed work remains bounded");
+        close(55, state.elapsedSeconds(), "Completed work remains bounded");
         close(0, state.remainingSeconds(), "Completed state has no remaining work");
         close(1, state.currentProgress(), "Completed state reports full current progress");
         state.reset();
@@ -163,8 +163,17 @@ public final class FpsAdaptationStateTest {
         check(state.sample(1,1,true)==0,"No repeated completion after restore");
         state.restore(-1,Double.NaN,false);
         check(!state.started() && state.level()==0,"Invalid saved progress is bounded");
+        // Saves with work above a new threshold must wait for eligible gameplay.
+        for(int level=0;level<4;level++){
+            double pastThreshold=new double[]{9,24,39,54}[level];
+            state.restore(level,pastThreshold,true);
+            check(state.level()==level && !state.completed(),"Restore does not auto-trigger a reward");
+            close(0,state.remainingSeconds(),"Prior work covers the shorter stage");
+            check(state.sample(60,1,true)==0 && state.sample(30,1,false)==0,"No reward while paused");
+            check(state.sample(30,1,true)==level+1,"One stage resumes per eligible sample");
+        }
         state.restore(3,90,true);
-        close(55,state.currentElapsedSeconds(),"Legacy work reaches the shorter threshold");
+        close(25,state.currentElapsedSeconds(),"Legacy work reaches the shorter threshold");
         check(state.sample(30,1,true)==4,"Eligible gameplay completes the restored fourth stage");
     }
 

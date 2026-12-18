@@ -11,6 +11,7 @@ public final class AdaptationStateTest {
         LearnedPatternsTest.run();GuidedAimTest.run();ResearchMemoryTest.run();StatePlanTest.run();NativeStateMathTest.run();
         DeepAttackAnalysisTest.run();
         ru.pasha.adaptationwheel.server.DeepAttackResourcesTest.run();
+        ru.pasha.adaptationwheel.analysis.LocalModelInstallerTest.run();
         stagedDurations(); acceleration(); independentSources(); equipmentAndToggles();
         bossFifthStage(); persistenceAndDeath(); migration(); defensiveRestore();
         timerNeverJumpsOnContact(); clientClockUsesAdaptationTime(); classifiedProfileSurvivesRestore();
@@ -22,6 +23,7 @@ public final class AdaptationStateTest {
         TimingSettingsTest.run();
         MobSelectionModelTest.run();OptionKnobTest.run();
         FpsAdaptationStateTest.main(args);
+        ReleaseToolsTest.run();
         ru.pasha.adaptationwheel.client.ClientWheelStateTest.run();
         ru.pasha.adaptationwheel.client.MenuLayoutTest.run();
         ru.pasha.adaptationwheel.client.UiClarityTest.run();

@@ -6,6 +6,7 @@ import net.minecraft.nbt.*;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
+import ru.pasha.adaptationwheel.core.WheelTurnCadence;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Player;
@@ -33,6 +34,7 @@ import java.util.*;
 /** Server-only equipment, mitigation, exposure, persistence and boss execution. */
 public final class AdaptationEvents {
     // Vanilla reassigns the replacement player's entity id after Forge Clone.
+    private static final Map<ServerPlayer,WheelTurnCadence> TURN_SOUNDS = new MapMaker().weakKeys().makeMap();
     private static final Map<ServerPlayer,AdaptationState> STATES = new MapMaker().weakKeys().makeMap();
     private static final Map<ServerPlayer,List<Hit>> RECEIVED_DAMAGE = new MapMaker().weakKeys().makeMap();
     private static final int VANILLA_DAMAGE = 1, MOD_DAMAGE = 2, BOSS_RESUMPTION = 4;
@@ -56,6 +58,7 @@ public final class AdaptationEvents {
     public static boolean active(ServerPlayer player) { return equipped(player) && state(player).enabled(); }
     public static AdaptationState state(ServerPlayer player) { return STATES.computeIfAbsent(player,AdaptationEvents::loadState); }
 
+    /** Reads the stored checkpoint. Live server progress is available through state(ServerPlayer). */
     public static AdaptationState loadState(Player player) {
         CompoundTag tag = player.getPersistentData().getCompound(AdaptationWheel.MOD_ID);
         boolean enabled = !tag.contains("Enabled") || tag.getBoolean("Enabled");
@@ -69,11 +72,15 @@ public final class AdaptationEvents {
                 AdaptationProfile profile=AdaptationProfile.forKey(key,entry.getBoolean("Boss"));
                 if(entry.contains("Profile")) try { profile=AdaptationProfile.valueOf(entry.getString("Profile")); }
                     catch(IllegalArgumentException ignored) { }
+                var anchor=readProfile(entry,"AnalysisAnchorProfile");
+                int anchorTicks=entry.getInt("AnalysisAnchorTicks");
+                if(anchorTicks<20 || anchorTicks>ru.pasha.adaptationwheel.core.StageDurations.MAX_SECONDS*20)anchor=null;
+                int activeTicks=anchor==null?entry.getInt("AnalysisActiveDuration"):anchorTicks;
                 // Two saved rows can fold into one key (player_explosion into explosion): the earned stage survives.
                 entries.merge(key,new AdaptationState.Snapshot(key,entry.getBoolean("Enabled"),
                         entry.getBoolean("Boss"),entry.getInt("Stage"),entry.getDouble("Work"),
                         entry.getInt("Hits"),entry.getBoolean("Running"),profile,
-                        readTimings(entry),entry.getInt("AnalysisActiveDuration"),entry.getInt("AnalysisConfidence"),entry.getString("AnalysisReason"),entry.getInt("AnalysisObservations"),readManual(entry)),
+                        readTimings(entry),activeTicks,entry.getInt("AnalysisConfidence"),entry.getString("AnalysisReason"),entry.getInt("AnalysisObservations"),readProfile(entry,"ManualProfile"),anchor),
                         (a,b) -> b.stage()>a.stage()||b.stage()==a.stage()&&b.work()>a.work() ? b : a);
             }
             AdaptationState restored=AdaptationState.restore(enabled,List.copyOf(entries.values()),tag.getLong("Revision"));
@@ -93,7 +100,19 @@ public final class AdaptationEvents {
         return AdaptationState.restore(enabled,complete,pending,tag.getLong("Revision"));
     }
     public static void save(ServerPlayer player) {
-        AdaptationState state = state(player);
+        save(player, state(player));
+    }
+
+    /** Called before Forge copies persistentData into the entity's save tag. */
+    public static void beforeEntitySave(Entity entity) {
+        if (!(entity instanceof ServerPlayer player) || !player.server.isSameThread()) return;
+        // A logout checkpoint already exists once the live state is removed. An unloaded
+        // player may also be serialized with legacy data before the wheel has read it.
+        AdaptationState live = STATES.get(player);
+        if (live != null) save(player, live);
+    }
+
+    private static void save(ServerPlayer player, AdaptationState state) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("Version",5); tag.putBoolean("Enabled",state.enabled()); tag.putLong("Revision",state.revision());
         tag.putBoolean("NightVisionEnabled",state.nightVisionEnabled());
@@ -105,7 +124,10 @@ public final class AdaptationEvents {
             if(p.manualProfile()!=null)e.putString("ManualProfile",p.manualProfile().name());
             e.putInt("Stage",p.stage()); e.putDouble("Work",p.work()); e.putInt("Hits",p.hits()); e.putBoolean("Running",p.running());
             if(p.analyzedDurations()!=null){int[] timings=new int[5];for(int n=0;n<5;n++)timings[n]=p.analyzedDurations().ticks(n);e.putIntArray("AnalysisTimings",timings);}
-            e.putInt("AnalysisActiveDuration",p.activeDuration());e.putInt("AnalysisConfidence",p.analysisConfidence());e.putString("AnalysisReason",p.analysisReason());e.putInt("AnalysisObservations",p.analysisObservations());
+            e.putInt("AnalysisActiveDuration",p.frozenDuration());e.putInt("AnalysisConfidence",p.analysisConfidence());e.putString("AnalysisReason",p.analysisReason());e.putInt("AnalysisObservations",p.analysisObservations());
+            if(p.activeTimingProfile()!=null && p.activeTimingProfile()!=p.category()){
+                e.putString("AnalysisAnchorProfile",p.activeTimingProfile().name());e.putInt("AnalysisAnchorTicks",p.activeDuration());
+            }
             list.add(e);
         }
         tag.put("Entries",list);
@@ -113,8 +135,8 @@ public final class AdaptationEvents {
         CombatObserver.write(player,tag);
         player.getPersistentData().put(AdaptationWheel.MOD_ID,tag);
     }
-    private static AdaptationProfile readManual(CompoundTag entry){
-        try{return entry.contains("ManualProfile")?AdaptationProfile.valueOf(entry.getString("ManualProfile")):null;}catch(IllegalArgumentException unknown){return null;}
+    private static AdaptationProfile readProfile(CompoundTag entry,String key){
+        try{return entry.contains(key)?AdaptationProfile.valueOf(entry.getString(key)):null;}catch(IllegalArgumentException unknown){return null;}
     }
     private static ru.pasha.adaptationwheel.core.StageDurations readTimings(CompoundTag entry){
         int[] t=entry.getIntArray("AnalysisTimings");if(t.length!=5)return null;
@@ -143,18 +165,37 @@ public final class AdaptationEvents {
         var row=state(player).snapshot(key);
         player.displayClientMessage(Component.translatable(stage == 5
                 ? "message.adaptationwheel.existence" : "message.adaptationwheel.stage",
-                // «Отравление: этап 4/4 пройден — защита 100%»: the stage number says what was completed; a boss has a fifth.
+                // «Отравление: этап 4/4 пройден - защита 100%»: the stage number says what was completed; a boss has a fifth.
                 DamageCategories.displayName(key),AdaptationState.reductionPercent(stage),stage,
                 row!=null && row.boss() && AdaptationTimings.existenceEnabled()?5:4)
                 .withStyle(ChatFormatting.GOLD),false);
     }
+    static void playTurns(ServerPlayer player, int count) {
+        WheelTurnCadence cadence = TURN_SOUNDS.computeIfAbsent(player, ignored -> new WheelTurnCadence());
+        cadence.add(count);
+        playDueTurn(player, cadence);
+    }
+
+    private static void playDueTurn(ServerPlayer player, WheelTurnCadence cadence) {
+        long tick = player.serverLevel().getGameTime();
+        if (cadence.startDue(tick)) {
+            player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(),
+                    AdaptationWheel.ADAPTED_SOUND.get(), SoundSource.PLAYERS, 1, 1);
+        } else if (cadence.idle(tick)) TURN_SOUNDS.remove(player);
+    }
+
     /** A command raised a stage: what a completion does, except the optional heal. */
     static void stageGiven(ServerPlayer player,String key) {
         NegativeEffects.onCompletions(player,List.of(key));
-        player.serverLevel().playSound(null,player.getX(),player.getY(),player.getZ(),AdaptationWheel.ADAPTED_SOUND.get(),SoundSource.PLAYERS,1,1);
+        playTurns(player,1);
         announceStage(player,key);
     }
     public static void discardQueuedDamage(ServerPlayer player) { RECEIVED_DAMAGE.remove(player); GuardJournal.forget(player); }
+
+    public static void discardQueuedDamage(ServerPlayer player,String key) {
+        var hits = RECEIVED_DAMAGE.get(player);
+        if (hits != null) hits.removeIf(hit -> hit.key().equals(key));
+    }
     /** A persistent condition is one exposure, not an extra hit on every native tick. */
     public static void continuousExposure(ServerPlayer player,String key) {
         if(!active(player))return;
@@ -215,17 +256,13 @@ public final class AdaptationEvents {
     }
     private static void resumeBlockedBoss(ServerPlayer player,Mitigation guard,DamageSource source,Event event) {
         if (guard.stage() != 4 || !AdaptationTimings.existenceEnabled()) return;
-        String bossKey = guard.key();
-        if (!bossKey.startsWith("mob:")) {
-            // A learned skull impact or explosion can block the Wither's hit before its species row is credited.
-            if (!fromWitherBoss(ModAttackCompatibility.impactSource(player,source))) return;
-            bossKey = WITHER_BOSS;
-        }
+        source = ModAttackCompatibility.impactSource(player,source);
+        if (!DamageCategories.boss(source)) return;
+        // The guard may belong to the projectile. Resume the species that delivered this impact.
+        String bossKey = DamageCategories.from(source,player);
+        if (bossKey == null || !bossKey.startsWith("mob:")) return;
         var row = state(player).snapshot(bossKey);
         if (row == null || row.stage() != 4 || row.running() || !row.enabled()) return;
-        // An older save can have immunity from before the fifth stage existed.
-        if (!row.boss() && exposures(player,source).stream().noneMatch(exposure ->
-                exposure.boss() && exposure.key().equals(row.key()))) return;
         RECEIVED_DAMAGE.computeIfAbsent(player, ignored -> new ArrayList<>()).add(
                 new Hit(row.key(),true,row.profile(),source,BOSS_RESUMPTION,0,0,event));
     }
@@ -246,9 +283,13 @@ public final class AdaptationEvents {
         // Rebuilt JJC/First Aid notifications belong to the original physical
         // contact. Classify and correlate them using that same source.
         source=ModAttackCompatibility.impactSource(player,source);
+        var create = DamageCategories.createExposure(source);
+        if (create != null) return List.of(create);
         List<DamageCategories.Exposure> result=new ArrayList<>();
         var analyzed=DamageCategories.analyze(source,player);
         if(analyzed.isEmpty()) return List.of();
+        // The native fang hook identifies this hit even if another mod called the entity's tick.
+        if(DamageCategories.isOwnerlessFang(source)) return analyzed;
         String disease=T2SCompatibility.damageCause();
         if(disease!=null && source.getEntity()==null && source.getDirectEntity()==null)
             return List.of(new DamageCategories.Exposure(disease,AdaptationProfile.forKey(disease,false),false));
@@ -409,6 +450,11 @@ public final class AdaptationEvents {
     @SubscribeEvent public static void onTick(TickEvent.PlayerTickEvent event) {
         if (!(event.player instanceof ServerPlayer player)) return;
         if(event.phase==TickEvent.Phase.START) { CombatObserver.start(player);NegativeEffects.beforeTick(player);NegativeEffects.sustainHunger(player); return; }
+        var cadence = TURN_SOUNDS.get(player);
+        if (cadence != null) {
+            if (player.isAlive() && active(player)) playDueTurn(player, cadence);
+            else TURN_SOUNDS.remove(player);
+        }
         CombatObserver.finish(player);
         NegativeEffects.observeEnvironment(player);
         AdaptationState state = state(player);
@@ -449,8 +495,7 @@ public final class AdaptationEvents {
                     player.setHealth(player.getMaxHealth());
                     FirstAidCompatibility.healAll(player);
                 }
-                player.serverLevel().playSound(null,player.getX(),player.getY(),player.getZ(),
-                        AdaptationWheel.ADAPTED_SOUND.get(),SoundSource.PLAYERS,1,1);
+                playTurns(player,completed.size());
                 for (String key: completed) announceStage(player,key);
                 changed = true;
             }
@@ -459,7 +504,6 @@ public final class AdaptationEvents {
         MobControlCompatibility.maintain(player);
         DarknessLight.update(player);
         boolean batched=MetaServer.tpsProfile(player);
-        if ((changed || !state.pending().isEmpty()) && (!batched || player.tickCount%20==0 || state.revision()!=beforeRevision)) save(player);
         if ((!batched&&changed) || player.tickCount%(batched?20:10)==0 || state.revision()!=beforeRevision) WheelNetwork.sync(player);
     }
     @SubscribeEvent(priority=EventPriority.LOWEST)
@@ -504,7 +548,7 @@ public final class AdaptationEvents {
         if (event.getEntity() instanceof ServerPlayer player) {
             NegativeEffects.clear(player); DarknessLight.clear(player);
             DeepAttackReview.forget(player);
-            save(player); STATES.remove(player); discardQueuedDamage(player);
+            save(player); STATES.remove(player); TURN_SOUNDS.remove(player); discardQueuedDamage(player);
             WheelNetwork.forget(player);
             SmartAttackAnalyzer.forget(player);
             CombatObserver.forget(player);
@@ -515,7 +559,7 @@ public final class AdaptationEvents {
         if (event.getEntity() instanceof ServerPlayer player) { GuardJournal.forget(player); saveAndSync(player); }
     }
     @SubscribeEvent public static void onDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) { GuardJournal.forget(player); DarknessLight.clear(player); saveAndSync(player); }
+        if (event.getEntity() instanceof ServerPlayer player) { TURN_SOUNDS.remove(player); GuardJournal.forget(player); DarknessLight.clear(player); saveAndSync(player); }
     }
     @SubscribeEvent public static void onTracking(PlayerEvent.StartTracking event) {
         if (event.getTarget() instanceof ServerPlayer subject && event.getEntity() instanceof ServerPlayer viewer)
@@ -533,7 +577,7 @@ public final class AdaptationEvents {
         GuardJournal.clear();
         CombatObserver.clearAll();
         NeuralAdvisor.reset();
-        DarknessLight.clearAll(); NegativeEffects.clearAll(); STATES.clear(); RECEIVED_DAMAGE.clear();
+        DarknessLight.clearAll(); NegativeEffects.clearAll(); STATES.clear(); RECEIVED_DAMAGE.clear(); TURN_SOUNDS.clear();
         WheelNetwork.clearServerState();
         SmartAttackAnalyzer.clearAll();
     }

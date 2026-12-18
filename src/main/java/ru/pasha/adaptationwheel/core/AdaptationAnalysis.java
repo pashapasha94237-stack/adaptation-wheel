@@ -105,6 +105,15 @@ public final class AdaptationAnalysis {
         if((currentMask&NATIVE_ELEMENT_MASK)!=0)mask&=~NATIVE_ELEMENT_MASK;
         if((currentMask&NATIVE_CARRIER_MASK)!=0)mask&=~NATIVE_CARRIER_MASK;
         if((currentMask&bit(Evidence.CONTROL))!=0 && (currentMask&NATIVE_CATEGORY_MASK)==0)mask&=~NATIVE_CATEGORY_MASK;
+        // A new checked damaging contact must show its own debuff. Remembered delivery and
+        // intrinsic element evidence are useful, but a status from a previous impact is not.
+        long debuffFacts = bit(Evidence.HARMFUL_EFFECT) | bit(Evidence.ATTRIBUTED_EFFECT);
+        if ((mask & debuffFacts) != 0 && (currentMask & debuffFacts) == 0
+                && (currentMask & bit(Evidence.SOURCE_CHECKED)) != 0
+                && (observation.rawDamage() > 0 || observation.actualLoss() > 0)
+                && (observation.sourceId().startsWith("attack:") || observation.sourceId().startsWith("damage:"))) {
+            mask &= ~(debuffFacts | NATIVE_ELEMENT_MASK | bit(Evidence.MAGIC));
+        }
         // A creature has several attacks: an element seen on one of them says nothing about the next one.
         boolean species=observation.sourceId().startsWith("mob:");
         if(species&&(currentMask&bit(Evidence.SOURCE_CHECKED))!=0)mask&=~NATIVE_ELEMENT_MASK;
@@ -148,6 +157,21 @@ public final class AdaptationAnalysis {
         boolean plainEffect=current.reason().equals("native.harmful_effect")&&match.profile()!=AdaptationProfile.EFFECT;
         if(!(current.reason().equals("name.hint")||current.reason().equals("fallback.profile")||incompleteDelivery||plainEffect))return current;
         return new Decision(match.profile(),schedule(match.profile(),current.memory()),match.confidence(),"learned.pattern",current.observations(),current.memory(),true);
+    }
+    /** Evaluate stored facts against the original evidence before admitting analogy. */
+    public static Decision refine(Decision measured, LearnedPatterns.Match analogy, ResearchMemory.Proposal research) {
+        Decision researched = research == null ? measured : learned(measured,
+                new LearnedPatterns.Match(research.profile(), research.confidence(), research.support()));
+        boolean transferred = research != null && research.reason().equals("learned.transfer");
+        if (researched != measured && !transferred) return withResearchReason(researched, research);
+        Decision matched = learned(measured, analogy);
+        if (matched != measured || researched == measured) return matched;
+        return withResearchReason(researched, research);
+    }
+
+    private static Decision withResearchReason(Decision researched, ResearchMemory.Proposal proposal) {
+        return new Decision(researched.profile(), researched.durations(), researched.confidence(), proposal.reason(),
+                researched.observations(), researched.memory(), researched.eligible());
     }
     static Decision reconsider(Decision previous, AdaptationProfile profile, int confidence, String reason) {
         return new Decision(profile,schedule(profile,previous.memory()),confidence,reason,previous.observations(),

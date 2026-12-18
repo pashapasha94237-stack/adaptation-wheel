@@ -18,6 +18,7 @@ public final class DeepAttackResourcesTest {
     private DeepAttackResourcesTest() {}
 
     public static void run() {
+        InstalledLocalModelTest.run();
         sharedAnswers();
         boundedQueue();
         cancelRunningRequest();
@@ -50,25 +51,25 @@ public final class DeepAttackResourcesTest {
     private static void sharedAnswers() {
         var queue = new LocalModelQueue<String, String>();
         var received = new ArrayList<Boolean>();
-        queue.offer("bolt:cold", "alice", ignored -> { throw new AssertionError("Stale waiter was called"); }, 0);
+        queue.offer("bolt:cold", "alice", ignored -> { throw new AssertionError("Stale waiter was called"); }, 0, false);
         var batch = queue.start();
-        queue.offer("bolt:cold", "alice", received::add, 0);
-        queue.offer("bolt:cold", "bob", received::add, 0);
+        queue.offer("bolt:cold", "alice", received::add, 0, false);
+        queue.offer("bolt:cold", "bob", received::add, 0, false);
         check(queue.start() == null, "Only one model request can run");
         check(queue.complete(batch, true, 1), "The worker result completes its own batch");
-        queue.offer("bolt:cold", "extra", received::add, 10);
+        queue.offer("bolt:cold", "extra", received::add, 10, false);
         check(received.equals(List.of(true, true, true)), "Every fresh waiter gets the same answer");
         check(queue.stats().requests() == 1 && queue.stats().cacheHits() == 1 && queue.stats().joined() == 2, "Counters match the real requests");
-        queue.offer("bolt:fire", "alice", received::add, 10);
+        queue.offer("bolt:fire", "alice", received::add, 10, false);
         var other = queue.start();
         check(queue.complete(other, false, 20), "A different hypothesis has an independent answer");
-        queue.offer("bolt:fire", "bob", received::add, 21);
+        queue.offer("bolt:fire", "bob", received::add, 21, false);
         check(!received.get(received.size() - 1), "Rejecting a hypothesis is a cacheable answer");
-        queue.offer("bolt:cold", "alice", received::add, 301_000_000_000L);
+        queue.offer("bolt:cold", "alice", received::add, 301_000_000_000L, false);
         var expired = queue.start();
         check(expired != null && queue.complete(expired, null, 301_000_000_000L), "An expired confirmation is requested again");
         check(received.get(received.size() - 1) == null, "A failed model request leaves the regular verdict");
-        queue.offer("bolt:cold", "bob", received::add, 301_000_000_001L);
+        queue.offer("bolt:cold", "bob", received::add, 301_000_000_001L, false);
         var retry = queue.start();
         check(retry != null && queue.stats().errors() == 1, "A failed transport is not cached");
         queue.cancel();
@@ -78,7 +79,7 @@ public final class DeepAttackResourcesTest {
     private static void boundedQueue() {
         var queue = new LocalModelQueue<Integer, Integer>();
         var answers = new ArrayList<Boolean>();
-        for (int index = 0; index < 20; index++) queue.offer(index, index, answers::add, index);
+        for (int index = 0; index < 20; index++) queue.offer(index, index, answers::add, index, false);
         check(queue.stats().waiting() == 16 && answers.size() == 4, "The queue gives a prompt fallback at capacity");
         queue.expire(9_000_000_000L);
         check(queue.stats().waiting() == 0 && queue.stats().skipped() == 20 && answers.size() == 20,
@@ -88,7 +89,7 @@ public final class DeepAttackResourcesTest {
     private static void cancelRunningRequest() {
         var queue = new LocalModelQueue<String, String>();
         var answers = new ArrayList<Boolean>();
-        queue.offer("bolt:cold", "alice", answers::add, 0);
+        queue.offer("bolt:cold", "alice", answers::add, 0, false);
         var old = queue.start();
         var oldWork = new ModelWork();
         old.attachWorker(oldWork);
@@ -97,7 +98,7 @@ public final class DeepAttackResourcesTest {
         check(answers.size() == 1 && answers.get(0) == null && old.waiters.isEmpty(),
                 "Cancellation releases the old subscribers after fallback");
 
-        queue.offer("bolt:cold", "alice", answers::add, 1);
+        queue.offer("bolt:cold", "alice", answers::add, 1, false);
         var next = queue.start();
         check(next != null && !queue.complete(old, true, 2) && queue.isActive(next),
                 "An old result cannot displace a new request for the same question");
@@ -113,13 +114,13 @@ public final class DeepAttackResourcesTest {
     private static void removeDepartedWaiters() {
         var queue = new LocalModelQueue<String, String>();
         var answers = new ArrayList<Boolean>();
-        queue.offer("bolt:cold", "alice", ignored -> { throw new AssertionError("Departed subscriber was called"); }, 0);
+        queue.offer("bolt:cold", "alice", ignored -> { throw new AssertionError("Departed subscriber was called"); }, 0, false);
         queue.removeWaiters("alice"::equals);
         check(!queue.hasWork() && queue.start() == null && queue.stats().requests() == 0,
                 "An unobserved question cannot launch a model");
 
-        queue.offer("bolt:cold", "alice", ignored -> { throw new AssertionError("Departed subscriber was called"); }, 1);
-        queue.offer("bolt:cold", "bob", answers::add, 1);
+        queue.offer("bolt:cold", "alice", ignored -> { throw new AssertionError("Departed subscriber was called"); }, 1, false);
+        queue.offer("bolt:cold", "bob", answers::add, 1, false);
         var shared = queue.start();
         var work = new ModelWork();
         shared.attachWorker(work);
@@ -127,7 +128,7 @@ public final class DeepAttackResourcesTest {
         check(queue.isActive(shared) && !work.isCancelled(), "An active question survives while someone still needs it");
         check(queue.complete(shared, true, 2) && answers.equals(List.of(true)), "Only the remaining subscriber gets the answer");
 
-        queue.offer("bolt:fire", "bob", answers::add, 3);
+        queue.offer("bolt:fire", "bob", answers::add, 3, false);
         var last = queue.start();
         var lastWork = new ModelWork();
         last.attachWorker(lastWork);

@@ -115,7 +115,7 @@ public final class SmartAttackAnalyzer {
         // analyzed. Preserve that causal observation instead of losing it to ordering.
         if(evidence.isEmpty()||evidence.equals(EnumSet.of(SOURCE_CHECKED))){
             AdaptationProfile effect=CombatObserver.attributedProfile(player,key,source);
-            if(effect!=null){evidence.add(HARMFUL_EFFECT);addNative(evidence,effect);}
+            if(effect!=null){evidence.add(HARMFUL_EFFECT);evidence.add(ATTRIBUTED_EFFECT);addNative(evidence,effect);}
         }
         var data=memories(player);
         double recent=source==null?0:PACE.computeIfAbsent(player.getUUID(),id->new HashMap<>()).computeIfAbsent(key,row->new DamagePace()).add(player.serverLevel().getGameTime(),Math.max(raw,actual));
@@ -131,15 +131,12 @@ public final class SmartAttackAnalyzer {
         // Abilities are told apart by their own row; a creature's row only repeats what its abilities taught.
         var example=new LearnedPatterns.Example(key.startsWith("attack:")?key:ability,identity.owner(),identity.direct(),
                 identity.effects(),identity.phase(),decision.profile(),LearningController.definitionBacked(decision.reason())?definition:"");
-        if(LearnedPatterns.trusted(decision.reason(),decision.confidence())){if(LearningController.mode(player).learns()&&!key.startsWith("mob:"))patterns(player).remember(example);}
-        // A guess from another ability must not overwrite the species vote after it was counted.
-        else if(!speciesProjectile)decision=AdaptationAnalysis.learned(decision,patterns(player).infer(example));
+        boolean trusted = LearnedPatterns.trusted(decision.reason(),decision.confidence());
+        if(trusted && LearningController.mode(player).learns() && !key.startsWith("mob:"))patterns(player).remember(example);
         var context=new ResearchMemory.Context(key,identity.owner(),identity.direct(),identity.effects(),identity.phase(),identity.range());
         var proposal=LearningController.observe(player,context,decision,raw,actual,definition);
-        if(proposal!=null && !speciesProjectile){
-            var refined=AdaptationAnalysis.learned(decision,new LearnedPatterns.Match(proposal.profile(),proposal.confidence(),proposal.support()));
-            if(refined!=decision)decision=new AdaptationAnalysis.Decision(refined.profile(),refined.durations(),refined.confidence(),proposal.reason(),refined.observations(),refined.memory(),refined.eligible());
-        }
+        // A guess from another ability must not overwrite the species vote after it was counted.
+        if (!speciesProjectile) decision = AdaptationAnalysis.refine(decision, trusted ? null : patterns(player).infer(example), proposal);
         var review=source!=null&&raw>0?DeepAttackReview.consider(player,key,source,identity,decision):null;
         decision=review==null?NeuralAdvisor.consider(player,key,decision):review;
         if(previous!=null)CombatObserver.knowledge(player).revised(key,previous.profile(),decision.profile());
@@ -246,7 +243,7 @@ public final class SmartAttackAnalyzer {
         if(changed!=null){patterns(player).forget(changed);return;}
         PATTERNS.put(player,new LearnedPatterns());player.getPersistentData().getCompound(AdaptationWheel.MOD_ID).remove("LearnedPatterns");
     }
-    public static void clear(ServerPlayer player){MEMORIES.put(player,new LinkedHashMap<>());PATTERNS.put(player,new LearnedPatterns());PACE.remove(player.getUUID());DeepAttackReview.forget(player);CombatObserver.forget(player);LearningController.clear(player);}
+    public static void clear(ServerPlayer player){MEMORIES.put(player,new LinkedHashMap<>());PATTERNS.put(player,new LearnedPatterns());PACE.remove(player.getUUID());NeuralAdvisor.forget(player);DeepAttackReview.forget(player);CombatObserver.reset(player);LearningController.clear(player);}
     public static void clearAll(){MEMORIES.clear();PATTERNS.clear();PACE.clear();DeepAttackReview.clear();}
     public static AdaptationAnalysis.Memory memory(ServerPlayer player,String key){return memories(player).get(key);}
     /** Only a source-attributed debuff within five ticks may revise a weak text/fallback guess. */
@@ -254,7 +251,7 @@ public final class SmartAttackAnalyzer {
         if(!AdaptationEvents.active(p)||!AdaptationTimings.analysisEnabled()||!AdaptationEvents.state(p).categoryEnabled(key))return;
         var previous=AdaptationEvents.state(p).snapshot(key);
         if(previous==null||previous.analysisConfidence()>=85)return;
-        var evidence=EnumSet.of(HARMFUL_EFFECT);addNative(evidence,effect);
+        var evidence=EnumSet.of(HARMFUL_EFFECT,ATTRIBUTED_EFFECT);addNative(evidence,effect);
         var decision=AdaptationAnalysis.observe(memories(p).get(key),new AdaptationAnalysis.Observation(key,previous.profile(),evidence,0,0,p.getMaxHealth(),previous.boss()));
         memories(p).put(key,decision.memory());CombatObserver.knowledge(p).revised(key,previous.profile(),decision.profile());AdaptationEvents.state(p).applyAnalysis(key,decision);
     }

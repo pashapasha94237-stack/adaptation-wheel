@@ -15,6 +15,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
@@ -22,9 +23,12 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.ForgeEventFactory;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.*;
 import net.minecraftforge.event.level.SleepFinishedTimeEvent;
@@ -49,6 +53,16 @@ public final class RestAdaptations {
      * spawn. Keyed by UUID and server tick: Entity equality is the entity id, which the new player takes over only after Clone.
      */
     private static final Map<UUID,Integer> RESPAWNING=new HashMap<>();
+    private record Anchor(ServerLevel level, BlockPos pos) {
+        boolean consume() {
+            var state = level.getBlockState(pos);
+            if (!state.is(Blocks.RESPAWN_ANCHOR) || state.getValue(RespawnAnchorBlock.CHARGE) == 0) return false;
+            return level.setBlock(pos, state.setValue(RespawnAnchorBlock.CHARGE, state.getValue(RespawnAnchorBlock.CHARGE) - 1), 3);
+        }
+    }
+
+    // Lives only between the two vanilla calls in one PlayerList.respawn, across the change of player entity.
+    private static final Map<UUID, Anchor> DEFERRED_ANCHORS = new WeakHashMap<>();
     private RestAdaptations(){}
 
     // ---------- day sleep ----------
@@ -127,11 +141,18 @@ public final class RestAdaptations {
     }
 
     // ---------- insomnia ----------
+    /** PhantomSpawner's insertion for this player. Forge may cancel the join after the spawn checks pass. */
+    public static void addInsomniaPhantom(ServerLevel level, Entity phantom, ServerPlayer player){
+        level.addFreshEntityWithPassengers(phantom);
+        if(phantom.getType()==EntityType.PHANTOM && level.getEntity(phantom.getUUID())==phantom
+                && player.getStats().getValue(Stats.CUSTOM.get(Stats.TIME_SINCE_REST))>=72000){
+            MetaServer.expose(player,MetaMechanic.INSOMNIA);
+        }
+    }
     @SubscribeEvent public static void phantoms(PlayerSpawnPhantomsEvent e){
         if(!(e.getEntity() instanceof ServerPlayer p))return;
         int rest=p.getStats().getValue(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
         if(rest<72000)return; // below vanilla's threshold no phantom can spawn anyway
-        MetaServer.expose(p,MetaMechanic.INSOMNIA);
         int stage=MetaHooks.stage(p,MetaMechanic.INSOMNIA);
         if(stage>=1){
             long night=p.serverLevel().getDayTime()/24000;Long last=NIGHT.get(p);
@@ -177,6 +198,32 @@ public final class RestAdaptations {
         var tag=new CompoundTag();tag.putString("Dim",level.dimension().location().toString());tag.putInt("X",head.getX());tag.putInt("Y",head.getY());tag.putInt("Z",head.getZ());
         MetaServer.meta(p).put(BED,tag);p.displayClientMessage(Component.translatable("meta.adaptationwheel.foreign_bed.anchor_set"),true);
     }
+    /** PlayerList needs the vanilla fallback coordinates before Clone restores the wheel and its switches. */
+    public static Optional<Vec3> findRespawnPosition(ServerLevel level, BlockPos pos, float angle, boolean forced,
+                                                    boolean keepEverything, ServerPlayer original) {
+        if (!keepEverything && !forced && MetaServer.meta(original).contains(BED,10)
+                && level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR) && RespawnAnchorBlock.canSetSpawn(level)
+                && level.getBlockState(pos).getValue(RespawnAnchorBlock.CHARGE) > 0) {
+            var spot = Player.findRespawnPositionAndUseSpawnBlock(level,pos,angle,false,true);
+            if (spot.isPresent()) DEFERRED_ANCHORS.put(original.getUUID(),new Anchor(level,pos.immutable()));
+            return spot;
+        }
+        return Player.findRespawnPositionAndUseSpawnBlock(level,pos,angle,forced,keepEverything);
+    }
+
+    /** Preserve Forge's event. A successful bed teleport claims the respawn during the event. */
+    public static boolean fireRespawnEvent(Player player, boolean endConquered) {
+        var id = player.getUUID();
+        var anchor = DEFERRED_ANCHORS.get(id);
+        try {
+            ForgeEventFactory.firePlayerRespawnEvent(player,endConquered);
+            if (anchor == null) return true;
+            return DEFERRED_ANCHORS.get(id) == anchor && anchor.consume();
+        } finally {
+            DEFERRED_ANCHORS.remove(id);
+        }
+    }
+
     @SubscribeEvent public static void cloned(PlayerEvent.Clone e){if(e.getEntity() instanceof ServerPlayer p)RESPAWNING.put(p.getUUID(),p.server.getTickCount());}
     private static boolean respawning(ServerPlayer p){Integer tick=RESPAWNING.get(p.getUUID());return tick!=null&&tick==p.server.getTickCount();}
     @SubscribeEvent public static void respawned(PlayerEvent.PlayerRespawnEvent e){
@@ -195,7 +242,10 @@ public final class RestAdaptations {
         // The connection still holds the old player during this event (it takes the new one when respawn returns), so a
         // same-level connection.teleport alone would move the old one; another level goes through ServerPlayer.moveTo itself.
         if(level==p.level())p.moveTo(spot.x,spot.y,spot.z,p.getYRot(),0f);
-        p.teleportTo(level,spot.x,spot.y,spot.z,Set.of(),p.getYRot(),0f);
+        if (p.teleportTo(level,spot.x,spot.y,spot.z,Set.of(),p.getYRot(),0f)
+                && p.level() == level && p.position().distanceToSqr(spot) < 1.0e-6) {
+            DEFERRED_ANCHORS.remove(p.getUUID());
+        }
     }
     @SubscribeEvent(priority=EventPriority.LOWEST) public static void spawnSet(PlayerSetSpawnEvent e){
         if(e.isCanceled()||!(e.getEntity() instanceof ServerPlayer p)||e.getNewSpawn()==null||respawning(p))return;

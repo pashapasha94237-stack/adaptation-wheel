@@ -170,7 +170,7 @@ public final class RestGameTests {
         rest(p,50000);check(h,phantoms(p)==Event.Result.DEFAULT,"Phantoms event was touched below the vanilla threshold");
         check(h,!AdaptationEvents.state(p).pending().containsKey(MetaMechanic.INSOMNIA.key),"Short insomnia started adaptation");
         rest(p,80000);check(h,phantoms(p)==Event.Result.DEFAULT,"Stage zero changed the phantom decision");
-        check(h,AdaptationEvents.state(p).pending().containsKey(MetaMechanic.INSOMNIA.key),"Three sleepless days did not start adaptation");
+        check(h,!AdaptationEvents.state(p).pending().containsKey(MetaMechanic.INSOMNIA.key),"A spawner check without a phantom started adaptation");
         learn(p,MetaMechanic.INSOMNIA,1);check(h,phantoms(p)==Event.Result.DEFAULT,"Stage one changed the phantom decision");
         learn(p,MetaMechanic.INSOMNIA,2);
         rest(p,80000);check(h,phantoms(p)==Event.Result.DENY,"Stage two allowed phantoms before 4 days");
@@ -267,6 +267,46 @@ public final class RestGameTests {
         check(h,replacement.distanceToSqr(Vec3.atCenterOf(head))<16,"The respawn did not bring the wearer to the bed: "+replacement.position());
         replacement.setRespawnPosition(Level.OVERWORLD,h.absolutePos(new BlockPos(3,2,3)),0f,false,false);
         check(h,!MetaServer.meta(replacement).contains(BED_KEY),"A spawn set after the respawn did not replace the wheel's bed");
+        h.succeed();
+    }
+
+    @GameTest(template="empty",batch="death_retention")
+    public static void onlyTheRespawnPointActuallyUsedConsumesAnAnchorCharge(GameTestHelper h) {
+        var level = nether(h);
+        var head = bed(level, new BlockPos(1192,100,1000), true);
+        var anchor = head.east(15);
+        bed(level, anchor, true);
+        level.removeBlock(anchor.south(), false);
+        var charge = net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE;
+        level.setBlock(anchor, Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(charge,3), 3);
+        var p = player(h,level);
+        p.setRespawnPosition(Level.NETHER,anchor,0,false,false);
+        p.setPos(Vec3.atCenterOf(head));
+        learn(p,MetaMechanic.FOREIGN_BED,4);
+        click(p,level,head);
+        check(h,MetaServer.meta(p).contains(BED_KEY),"Click must remember the foreign bed");
+        p.kill();
+        var players = p.server.getPlayerList();
+        var replacement = players.respawn(p,false);
+        try {
+            check(h,replacement.level()==level && replacement.distanceToSqr(Vec3.atCenterOf(head))<16
+                    && level.getBlockState(anchor).getValue(charge)==3,
+                    "Using the foreign bed must leave all three charges in the backup anchor");
+            check(h,anchor.equals(replacement.getRespawnPosition()),"The vanilla fallback binding must survive Clone");
+            // The packet listener normally takes over the new player as soon as PlayerList.respawn returns.
+            replacement.connection.player = replacement;
+            level.removeBlock(head,false);
+            replacement.kill();
+            var fallback = players.respawn(replacement,false);
+            replacement = fallback;
+            check(h,fallback.level()==level && fallback.distanceToSqr(Vec3.atCenterOf(anchor))<16
+                    && level.getBlockState(anchor).getValue(charge)==2 && !MetaServer.meta(fallback).contains(BED_KEY),
+                    "A destroyed foreign bed must fall back to the anchor and spend exactly one charge");
+        } finally {
+            players.remove(replacement);
+            level.removeBlock(anchor,false);
+            level.removeBlock(head,false);
+        }
         h.succeed();
     }
 

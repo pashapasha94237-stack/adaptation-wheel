@@ -25,6 +25,7 @@ public final class AdaptationAnalysisTest {
             check(taggedDirect.profile()==AdaptationProfile.MAGIC,"Explicit registry semantics still outrank direct-health mechanism evidence");
             authoritativeReload();
             nativeCorrectionAndDelivery();
+            exactKnowledgePrecedesAnalogy();
             evidenceStrength();
             representativeRisk();
             effectThreat();
@@ -123,7 +124,30 @@ public final class AdaptationAnalysisTest {
         var held=follow(quiet,key,Set.of(CONTROL),0,0);
         var heldAgain=follow(held,key,Set.of(),0,0);
         check(held.profile()==AdaptationProfile.PHYSICAL && heldAgain.reason().equals("native.control"),"An observed restraint can correct stale native attack facts and is retained on later metadata-only observations");
+        var poisoned=follow(physical,"attack:other:unknown",Set.of(POISON,HARMFUL_EFFECT,ATTRIBUTED_EFFECT),0,0);
+        check(poisoned.profile()==AdaptationProfile.POISON,"The first contact supplied an attributed poison effect");
+        var laterBlow=follow(poisoned,"attack:other:unknown",Set.of(PHYSICAL,SOURCE_CHECKED),4,4);
+        check(laterBlow.profile()==AdaptationProfile.PHYSICAL && !AdaptationAnalysis.facts(laterBlow.memory().evidenceMask()).contains(POISON),
+                "A new checked physical contact without a debuff must not teach the previous contact's poison");
     }
+    private static void exactKnowledgePrecedesAnalogy() {
+        var measured = analyze("attack:other:opaque", Set.of(), 4, 20, false);
+        var analogy = new LearnedPatterns.Match(AdaptationProfile.COLD, 70, 2);
+        var exact = new ResearchMemory.Proposal(AdaptationProfile.FIRE, 80, 3, "learned.research");
+        var known = AdaptationAnalysis.refine(measured, analogy, exact);
+        check(known.profile() == AdaptationProfile.FIRE && known.reason().equals("learned.research")
+                        && known.memory() == measured.memory(),
+                "A factual result for the exact attack must outrank analogy without adding a damage receipt");
+        var transfer = new ResearchMemory.Proposal(AdaptationProfile.FIRE, 80, 3, "learned.transfer");
+        check(AdaptationAnalysis.refine(measured, analogy, transfer).profile() == AdaptationProfile.COLD,
+                "A broad transfer must not replace the closest learned pattern");
+        check(AdaptationAnalysis.refine(measured, null, transfer).reason().equals("learned.transfer"),
+                "A broad transfer remains available when there is no closer evidence");
+        var confirmed = analyze("attack:other:opaque", Set.of(REGISTRY_ELECTRIC), 4, 20, false);
+        check(AdaptationAnalysis.refine(confirmed, analogy, exact) == confirmed,
+                "Measured registry evidence must win even over stored exact knowledge");
+    }
+
     private static void evidenceStrength() {
         String key="attack:other:electric_breath";
         var named=analyze(key,Set.of(),4,20,false);int initial=named.confidence();

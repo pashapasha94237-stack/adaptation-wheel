@@ -67,6 +67,8 @@ public final class ConfigWatch {
         Map<String,String> before;
         synchronized(SNAPSHOTS){before=SNAPSHOTS.put(file,now);}
         if(!reloading||before==null)return;
+        // A config edit notice lists the file and keys, which would expose the hidden row.
+        if (config.getSpec()==FpsAdaptationConfig.SPEC && FpsAdaptationConfig.STAGE.get()<4) return;
         Long own=OWN_UNTIL.get(file);if(own!=null&&own-System.nanoTime()>0)return;
         List<String> lines=OutsideSignals.diffConfig(before,now);
         if(lines.isEmpty())return;
